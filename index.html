@@ -1,0 +1,3020 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TCP State Machine Wall — Interactive Handshake &amp; Fault Microscope</title>
+  <meta name="description" content="Click any TCP packet mid-flight to drop, duplicate, or corrupt it and watch both sockets diverge across the RFC 9293 state machine wall. Step through SYN, simultaneous open, RST injection, TIME_WAIT, and half-close leaks.">
+  <meta name="keywords" content="TCP state machine, TCP handshake visualizer, RFC 9293, simultaneous open, RST injection, TIME_WAIT, 2MSL, half-close leak, CLOSE_WAIT, FIN_WAIT_2, packet fault injector">
+  <meta name="author" content="Neal Frazier Tech (@1nc0gn30)">
+  <meta name="theme-color" content="#080b0f">
+  <link rel="canonical" href="https://1nc0gn30.github.io/tcp-handshake-microscope/">
+
+  <!-- OpenGraph -->
+  <meta property="og:title" content="TCP State Machine Wall — Interactive Handshake &amp; Fault Microscope">
+  <meta property="og:description" content="Click any TCP packet mid-flight to drop, duplicate, or corrupt it and watch both sockets diverge across SYN, simultaneous open, RST injection, TIME_WAIT, and half-close leaks.">
+  <meta property="og:url" content="https://1nc0gn30.github.io/tcp-handshake-microscope/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="TCP State Machine Wall">
+  <meta property="og:image" content="https://1nc0gn30.github.io/tcp-handshake-microscope/og-preview.png">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:site" content="@1nc0gn30">
+  <meta name="twitter:creator" content="@nealfraziertech">
+  <meta name="twitter:title" content="TCP State Machine Wall — Interactive Handshake &amp; Fault Microscope">
+  <meta name="twitter:description" content="Click any packet mid-flight to drop, duplicate, or corrupt it and watch both sockets diverge across RFC 9293 states.">
+  <meta name="twitter:image" content="https://1nc0gn30.github.io/tcp-handshake-microscope/og-preview.png">
+
+  <!-- Google Fonts: Syne, Space Grotesk, JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Syne:wght@600;700;800&display=swap" rel="stylesheet">
+
+  <!-- Schema.org JSON-LD @graph -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebApplication",
+        "name": "TCP State Machine Wall",
+        "alternateName": "TCP Handshake Microscope",
+        "url": "https://1nc0gn30.github.io/tcp-handshake-microscope/",
+        "description": "An interactive RFC 9293 TCP state machine wall and animated SVG wire diagram where you can click any packet mid-flight to drop, duplicate, corrupt, or inject an RST and watch both sockets diverge in real time.",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Web Browser",
+        "browserRequirements": "Requires JavaScript and SVG support",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "creator": {
+          "@type": "Person",
+          "name": "Neal Frazier",
+          "alternateName": "@1nc0gn30",
+          "url": "https://www.nealfrazier.tech/autopilot-100"
+        },
+        "publisher": {
+          "@type": "Organization",
+          "name": "Neal Frazier Tech • NullAI Platform",
+          "url": "https://nullai.tech"
+        }
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "What happens when you drop or corrupt a TCP packet mid-flight?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Dropping a SYN, SYN+ACK, or FIN stalls the peer socket so both endpoints diverge until the sender's retransmission timeout (RTO) fires. Corrupting a segment invalidates the checksum or sequence number, causing the receiver to silently discard it or emit a challenge ACK / RST depending on the RFC 9293 state."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How does a TCP simultaneous open work?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "In a simultaneous open, both hosts start in CLOSED and send a SYN to each other before receiving the peer's SYN. Both enter SYN_SENT, then cross over into SYN_RCVD upon receiving the peer SYN, exchange SYN+ACK segments, and finally transition to ESTABLISHED."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Why does TIME_WAIT exist and what is a half-close leak?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "TIME_WAIT holds the active closer's socket open for 2MSL so stray duplicate segments from the old connection cannot corrupt a new one and so the peer receives a retransmitted final ACK if needed. A half-close leak occurs when one side closes (entering FIN_WAIT_2) while the peer ACKs into CLOSE_WAIT and never calls close(), leaking a file descriptor indefinitely."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does this tool run locally with zero backend or paywalls?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. TCP State Machine Wall runs 100% client-side in your browser using pure JavaScript and SVG with no server calls, no tracking cookies, and zero paywalls."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+
+  <style>
+    :root {
+      --bg: #080b0f;
+      --bg-deep: #05070a;
+      --surface: #0e131a;
+      --surface-2: #141b24;
+      --surface-3: #1a2330;
+      --line: #1e2938;
+      --line-strong: #2e3d52;
+      --text: #e6edf5;
+      --text-dim: #93a4b8;
+      --text-muted: #64748b;
+
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.14);
+      --cyan: #22d3ee;
+      --cyan-soft: rgba(34, 211, 238, 0.14);
+      --emerald: #10b981;
+      --emerald-soft: rgba(16, 185, 129, 0.14);
+      --crimson: #f43f5e;
+      --crimson-soft: rgba(244, 63, 94, 0.15);
+      --violet: #a78bfa;
+      --violet-soft: rgba(167, 139, 250, 0.15);
+      --orange: #fb923c;
+      --orange-soft: rgba(251, 146, 60, 0.15);
+
+      --font-display: 'Syne', system-ui, -apple-system, sans-serif;
+      --font-ui: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+      --radius: 10px;
+      --radius-sm: 7px;
+      --shadow-glow: 0 0 0 1px rgba(34, 211, 238, 0.25), 0 10px 30px rgba(0, 0, 0, 0.55);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      overflow-x: clip;
+      max-width: 100%;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      overflow-x: clip;
+      max-width: 100%;
+      background:
+        radial-gradient(ellipse 80% 45% at 15% -5%, rgba(245, 158, 11, 0.08), transparent 60%),
+        radial-gradient(ellipse 75% 40% at 85% 0%, rgba(34, 211, 238, 0.08), transparent 60%),
+        linear-gradient(180deg, #070a0e 0%, #090d12 45%, #070a0e 100%);
+      color: var(--text);
+      font-family: var(--font-ui);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Subtle scanline atmosphere */
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      background-image: repeating-linear-gradient(
+        0deg,
+        rgba(255, 255, 255, 0.012) 0px,
+        rgba(255, 255, 255, 0.012) 1px,
+        transparent 1px,
+        transparent 3px
+      );
+    }
+
+    .app-shell {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      max-width: 1420px;
+      margin: 0 auto;
+      padding: 16px 14px 36px;
+    }
+
+    @media (min-width: 768px) {
+      .app-shell { padding: 20px 24px 48px; }
+    }
+
+    /* Top Header */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 14px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--line);
+      margin-bottom: 16px;
+    }
+
+    .brand-block {
+      min-width: 0;
+      flex: 1 1 280px;
+    }
+
+    .kicker {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--cyan);
+      margin-bottom: 6px;
+    }
+
+    .kicker .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--emerald);
+      box-shadow: 0 0 8px var(--emerald);
+      display: inline-block;
+    }
+
+    .kicker .tag-pill {
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      background: var(--amber-soft);
+      color: var(--amber);
+    }
+
+    h1 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-weight: 800;
+      font-size: clamp(1.5rem, 3.6vw, 2.35rem);
+      line-height: 1.08;
+      letter-spacing: -0.025em;
+      color: #f3f7fc;
+    }
+
+    .subtitle {
+      margin: 6px 0 0;
+      color: var(--text-dim);
+      font-size: 13.5px;
+      max-width: 68ch;
+    }
+
+    .subtitle strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .topbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    /* Buttons */
+    button, .btn-link {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: var(--text);
+      background: var(--surface-2);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--radius-sm);
+      padding: 0 12px;
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      cursor: pointer;
+      text-decoration: none;
+      transition: background 140ms ease, border-color 140ms ease, color 140ms ease, transform 90ms ease;
+      white-space: nowrap;
+      touch-action: manipulation;
+    }
+
+    button:hover:not(:disabled), .btn-link:hover {
+      background: var(--surface-3);
+      border-color: #465a78;
+    }
+
+    button:active:not(:disabled) {
+      transform: translateY(1px);
+    }
+
+    button:focus-visible, .btn-link:focus-visible {
+      outline: 2px solid var(--cyan);
+      outline-offset: 2px;
+    }
+
+    button:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+
+    button.active {
+      background: rgba(34, 211, 238, 0.14);
+      border-color: var(--cyan);
+      color: #dff9ff;
+    }
+
+    button.amber {
+      border-color: rgba(245, 158, 11, 0.45);
+      background: var(--amber-soft);
+      color: #fde68a;
+    }
+    button.amber:hover:not(:disabled) {
+      background: rgba(245, 158, 11, 0.24);
+      border-color: var(--amber);
+    }
+
+    button.cyan {
+      border-color: rgba(34, 211, 238, 0.45);
+      background: var(--cyan-soft);
+      color: #cffafe;
+    }
+    button.cyan:hover:not(:disabled) {
+      background: rgba(34, 211, 238, 0.24);
+      border-color: var(--cyan);
+    }
+
+    button.emerald {
+      border-color: rgba(16, 185, 129, 0.45);
+      background: var(--emerald-soft);
+      color: #a7f3d0;
+    }
+    button.emerald:hover:not(:disabled) {
+      background: rgba(16, 185, 129, 0.24);
+      border-color: var(--emerald);
+    }
+
+    button.crimson {
+      border-color: rgba(244, 63, 94, 0.48);
+      background: var(--crimson-soft);
+      color: #fecdd3;
+    }
+    button.crimson:hover:not(:disabled) {
+      background: rgba(244, 63, 94, 0.26);
+      border-color: var(--crimson);
+    }
+
+    button.violet {
+      border-color: rgba(167, 139, 250, 0.48);
+      background: var(--violet-soft);
+      color: #ede9fe;
+    }
+    button.violet:hover:not(:disabled) {
+      background: rgba(167, 139, 250, 0.25);
+      border-color: var(--violet);
+    }
+
+    button.orange {
+      border-color: rgba(251, 146, 60, 0.48);
+      background: var(--orange-soft);
+      color: #fed7aa;
+    }
+    button.orange:hover:not(:disabled) {
+      background: rgba(251, 146, 60, 0.26);
+      border-color: var(--orange);
+    }
+
+    /* Scenario Ribbon */
+    .scenario-bar {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    @media (min-width: 640px) {
+      .scenario-bar { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @media (min-width: 1080px) {
+      .scenario-bar { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    }
+
+    .scenario-btn {
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: center;
+      text-align: left;
+      padding: 8px 11px;
+      min-height: 54px;
+      gap: 2px;
+      white-space: normal;
+      line-height: 1.25;
+      background: var(--surface);
+      border-color: var(--line);
+    }
+
+    .scenario-btn .sc-idx {
+      font-size: 10px;
+      color: var(--text-muted);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .scenario-btn .sc-name {
+      font-family: var(--font-ui);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .scenario-btn.active {
+      background: linear-gradient(135deg, rgba(34, 211, 238, 0.14), rgba(245, 158, 11, 0.07));
+      border-color: var(--cyan);
+      box-shadow: inset 0 0 0 1px rgba(34, 211, 238, 0.25);
+    }
+
+    .scenario-btn.active .sc-idx {
+      color: var(--cyan);
+    }
+
+    /* Telemetry Strip */
+    .telemetry-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    @media (min-width: 720px) {
+      .telemetry-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @media (min-width: 1120px) {
+      .telemetry-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    }
+
+    .metric-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      min-width: 0;
+    }
+
+    .metric-label {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.09em;
+      color: var(--text-muted);
+      margin-bottom: 3px;
+    }
+
+    .metric-val {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .metric-val.amber { color: var(--amber); }
+    .metric-val.cyan { color: var(--cyan); }
+    .metric-val.emerald { color: var(--emerald); }
+    .metric-val.crimson { color: var(--crimson); }
+    .metric-val.violet { color: var(--violet); }
+    .metric-val.orange { color: var(--orange); }
+
+    /* Main Workspace Layout */
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      overflow: hidden;
+      min-width: 0;
+    }
+
+    .panel-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 14px;
+      background: var(--surface-2);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .panel-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #dbe6f3;
+    }
+
+    .panel-hint {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    /* Playback Toolbar */
+    .transport-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      background: #0b1016;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .transport-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .speed-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .speed-btn {
+      padding: 0 9px;
+      min-height: 44px;
+      font-size: 11px;
+    }
+
+    /* Wire Chamber */
+    .wire-panel {
+      margin-bottom: 14px;
+    }
+
+    .scenario-banner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 14px;
+      background: rgba(14, 19, 26, 0.92);
+      border-bottom: 1px solid var(--line);
+      font-size: 12.5px;
+      color: var(--text-dim);
+    }
+
+    .scenario-banner strong {
+      color: #f3f7fc;
+    }
+
+    .divergence-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      border: 1px solid var(--line-strong);
+      background: var(--surface-2);
+      color: var(--text-dim);
+    }
+
+    .divergence-pill.synced {
+      color: var(--emerald);
+      border-color: rgba(16, 185, 129, 0.45);
+      background: var(--emerald-soft);
+    }
+
+    .divergence-pill.warn {
+      color: var(--orange);
+      border-color: rgba(251, 146, 60, 0.45);
+      background: var(--orange-soft);
+    }
+
+    .divergence-pill.diverged {
+      color: var(--crimson);
+      border-color: rgba(244, 63, 94, 0.55);
+      background: var(--crimson-soft);
+      animation: pulseAlert 1.5s ease-in-out infinite;
+    }
+
+    @keyframes pulseAlert {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.35); }
+      50% { box-shadow: 0 0 0 6px rgba(244, 63, 94, 0); }
+    }
+
+    .wire-stage {
+      position: relative;
+      background-color: var(--bg-deep);
+      background-image:
+        radial-gradient(circle at 1px 1px, rgba(148, 163, 184, 0.14) 1px, transparent 0);
+      background-size: 20px 20px;
+      padding: 8px 6px 10px;
+      width: 100%;
+    }
+
+    @media (min-width: 768px) {
+      .wire-stage { padding: 10px 14px 12px; }
+    }
+
+    #wireSvg {
+      width: 100%;
+      height: auto;
+      display: block;
+      user-select: none;
+      touch-action: manipulation;
+    }
+
+    .packet-node {
+      cursor: pointer;
+      transition: filter 120ms ease;
+    }
+
+    .packet-node:hover {
+      filter: drop-shadow(0 0 8px rgba(34, 211, 238, 0.65));
+    }
+
+    .packet-node.selected .pkt-body {
+      stroke: #ffffff !important;
+      stroke-width: 2.2 !important;
+    }
+
+    /* Fault Popover Bar (inline dock below SVG for zero overflow on all viewports) */
+    .fault-dock {
+      display: none;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 14px;
+      background: linear-gradient(90deg, rgba(244, 63, 94, 0.08), rgba(14, 19, 26, 0.98) 45%, rgba(167, 139, 250, 0.08));
+      border-top: 1px solid rgba(244, 63, 94, 0.35);
+    }
+
+    .fault-dock.open {
+      display: flex;
+    }
+
+    .fault-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .fault-title {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: #fff;
+    }
+
+    .fault-sub {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-dim);
+    }
+
+    .fault-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    /* Manual Socket Control Deck */
+    .socket-deck {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+
+    @media (min-width: 900px) {
+      .socket-deck { grid-template-columns: 1fr 1fr; }
+    }
+
+    .socket-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 12px 14px;
+      min-width: 0;
+    }
+
+    .socket-card.sock-a { border-top: 2px solid var(--amber); }
+    .socket-card.sock-b { border-top: 2px solid var(--cyan); }
+
+    .sock-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .sock-name {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-display);
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    .sock-badge {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--line-strong);
+      background: var(--bg-deep);
+    }
+
+    .sock-regs {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+      margin-bottom: 10px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+
+    @media (min-width: 480px) {
+      .sock-regs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+
+    .reg-cell {
+      background: var(--bg-deep);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 5px 8px;
+    }
+
+    .reg-cell span {
+      display: block;
+      font-size: 9.5px;
+      color: var(--text-muted);
+      letter-spacing: 0.06em;
+    }
+
+    .reg-cell strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .sock-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .sock-actions button {
+      flex: 1 1 auto;
+      font-size: 11.5px;
+      padding: 0 10px;
+    }
+
+    /* Dual RFC 9293 State Machine Wall */
+    .wall-panel {
+      margin-bottom: 14px;
+    }
+
+    .wall-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 1px;
+      background: var(--line);
+    }
+
+    @media (min-width: 1024px) {
+      .wall-grid { grid-template-columns: 1fr 1fr; }
+    }
+
+    .fsm-pane {
+      background: var(--bg-deep);
+      padding: 10px;
+      min-width: 0;
+    }
+
+    .fsm-pane-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+      padding: 0 4px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+
+    .fsm-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    .fsm-node {
+      cursor: pointer;
+    }
+
+    .fsm-node rect {
+      transition: fill 180ms ease, stroke 180ms ease, filter 180ms ease;
+    }
+
+    .state-inspector {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 14px;
+      background: var(--surface-2);
+      border-top: 1px solid var(--line);
+      font-size: 12.5px;
+      color: var(--text-dim);
+    }
+
+    .state-inspector code {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--cyan);
+      background: var(--bg-deep);
+      padding: 2px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--line);
+    }
+
+    /* Bottom Split: Wire Capture Log + TCP Header Inspector */
+    .inspector-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    @media (min-width: 1024px) {
+      .inspector-grid { grid-template-columns: 1.2fr 0.8fr; }
+    }
+
+    .log-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      align-items: center;
+    }
+
+    .log-controls button {
+      min-height: 36px;
+      padding: 0 9px;
+      font-size: 10.5px;
+    }
+
+    @media (max-width: 767px) {
+      .log-controls button { min-height: 44px; }
+    }
+
+    .log-scroll {
+      max-height: 320px;
+      overflow-y: auto;
+      overflow-x: auto;
+      background: var(--bg-deep);
+    }
+
+    .log-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+
+    .log-table th {
+      position: sticky;
+      top: 0;
+      background: #0c1219;
+      color: var(--text-muted);
+      text-align: left;
+      padding: 7px 10px;
+      border-bottom: 1px solid var(--line);
+      font-size: 10px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .log-table td {
+      padding: 7px 10px;
+      border-bottom: 1px solid rgba(30, 41, 56, 0.55);
+      color: var(--text-dim);
+      white-space: nowrap;
+      vertical-align: middle;
+    }
+
+    .log-table tr.log-row {
+      cursor: pointer;
+      transition: background 100ms ease;
+    }
+
+    .log-table tr.log-row:hover {
+      background: rgba(34, 211, 238, 0.07);
+    }
+
+    .log-table tr.log-row.selected {
+      background: rgba(34, 211, 238, 0.14);
+    }
+
+    .tag {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+    }
+
+    .tag-syn { background: var(--amber-soft); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.35); }
+    .tag-ack { background: var(--emerald-soft); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.35); }
+    .tag-fin { background: var(--orange-soft); color: #fdba74; border: 1px solid rgba(251, 146, 60, 0.35); }
+    .tag-rst { background: var(--crimson-soft); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.45); }
+    .tag-dup { background: var(--violet-soft); color: #ddd6fe; border: 1px solid rgba(167, 139, 250, 0.4); }
+    .tag-drop { background: rgba(100, 116, 139, 0.22); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }
+
+    /* 20-byte TCP Header Microscope */
+    .header-body {
+      padding: 12px 14px;
+      background: var(--bg-deep);
+    }
+
+    .tcp-bitgrid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 4px;
+      margin-bottom: 10px;
+      font-family: var(--font-mono);
+    }
+
+    .hdr-cell {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      padding: 6px 8px;
+      min-width: 0;
+    }
+
+    .hdr-cell.span-2 { grid-column: span 2; }
+    .hdr-cell.span-4 { grid-column: span 4; }
+    .hdr-cell.corrupt {
+      border-color: var(--crimson);
+      background: var(--crimson-soft);
+    }
+
+    .hdr-cell .lbl {
+      display: block;
+      font-size: 9px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+
+    .hdr-cell .val {
+      display: block;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .flags-row {
+      display: grid;
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+      gap: 3px;
+      margin-top: 4px;
+    }
+
+    .flag-bit {
+      text-align: center;
+      padding: 4px 2px;
+      border-radius: 4px;
+      font-size: 9px;
+      font-weight: 700;
+      border: 1px solid var(--line);
+      background: var(--bg-deep);
+      color: var(--text-muted);
+    }
+
+    .flag-bit.on {
+      background: var(--cyan-soft);
+      border-color: var(--cyan);
+      color: #cffafe;
+    }
+
+    .flag-bit.on.rst {
+      background: var(--crimson-soft);
+      border-color: var(--crimson);
+      color: #fecdd3;
+    }
+
+    .flag-bit.on.syn {
+      background: var(--amber-soft);
+      border-color: var(--amber);
+      color: #fde68a;
+    }
+
+    .flag-bit.on.fin {
+      background: var(--orange-soft);
+      border-color: var(--orange);
+      color: #fed7aa;
+    }
+
+    .hex-dump {
+      background: #070b10;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.55;
+      color: #7dd3fc;
+      overflow-x: auto;
+      word-break: break-all;
+    }
+
+    /* Reference / FAQ Cards */
+    .ref-section {
+      margin-bottom: 24px;
+    }
+
+    .ref-heading {
+      font-family: var(--font-display);
+      font-size: 1.15rem;
+      font-weight: 700;
+      margin: 0 0 10px;
+      color: #f1f5f9;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .ref-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+
+    @media (min-width: 720px) {
+      .ref-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (min-width: 1120px) {
+      .ref-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+
+    .ref-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-sm);
+      padding: 12px 14px;
+    }
+
+    .ref-card h3 {
+      margin: 0 0 6px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--cyan);
+    }
+
+    .ref-card p {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--text-dim);
+      line-height: 1.5;
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--line);
+      padding-top: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-dim);
+    }
+
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .footer-links a {
+      color: var(--text);
+      text-decoration: none;
+      padding: 6px 11px;
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--line);
+      background: var(--surface);
+      transition: border-color 140ms ease, background 140ms ease;
+    }
+
+    .footer-links a:hover {
+      border-color: var(--cyan);
+      background: var(--surface-2);
+    }
+
+    .footer-links a.coffee {
+      border-color: rgba(245, 158, 11, 0.45);
+      background: var(--amber-soft);
+      color: #fde68a;
+    }
+
+    .footer-links a.coffee:hover {
+      border-color: var(--amber);
+      background: rgba(245, 158, 11, 0.22);
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%) translateY(16px);
+      background: #101824;
+      border: 1px solid var(--cyan);
+      color: #e6f9ff;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 9px 14px;
+      border-radius: 999px;
+      box-shadow: var(--shadow-glow);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 180ms ease, transform 180ms ease;
+      z-index: 50;
+      max-width: calc(100vw - 24px);
+      text-align: center;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- HEADER -->
+    <header class="topbar">
+      <div class="brand-block">
+        <div class="kicker">
+          <span class="dot" aria-hidden="true"></span>
+          <span>#018 &bull; RFC 9293 WIRE LAB</span>
+          <span class="tag-pill">Day 6 / 100 &bull; Autopilot</span>
+        </div>
+        <h1>TCP State Machine Wall</h1>
+        <p class="subtitle">
+          Click any packet <strong>mid-flight</strong> on the wire to drop, duplicate, corrupt, or splice an <code>RST</code>—and watch Socket A and Socket B diverge in real time.
+        </p>
+      </div>
+      <div class="topbar-actions">
+        <button id="btnToggleRto" type="button" class="active" aria-pressed="true" title="Toggle automatic retransmission timeout on dropped packets">
+          Auto-RTO: ON
+        </button>
+        <button id="btnResetAll" type="button" class="amber" title="Reset sockets and replay current scenario">
+          &#x21BA; Reset Wire
+        </button>
+      </div>
+    </header>
+
+    <!-- SCENARIO SELECTOR -->
+    <nav class="scenario-bar" aria-label="TCP protocol scenarios">
+      <button type="button" class="scenario-btn active" data-scenario="handshake">
+        <span class="sc-idx">01 &bull; Classic</span>
+        <span class="sc-name">3-Way Handshake</span>
+      </button>
+      <button type="button" class="scenario-btn" data-scenario="simultaneous">
+        <span class="sc-idx">02 &bull; Cross-Over</span>
+        <span class="sc-name">Simultaneous Open</span>
+      </button>
+      <button type="button" class="scenario-btn" data-scenario="rst">
+        <span class="sc-idx">03 &bull; Teardown</span>
+        <span class="sc-name">RST Injection</span>
+      </button>
+      <button type="button" class="scenario-btn" data-scenario="timewait">
+        <span class="sc-idx">04 &bull; 2MSL Guard</span>
+        <span class="sc-name">TIME_WAIT &amp; Dup</span>
+      </button>
+      <button type="button" class="scenario-btn" data-scenario="halfclose">
+        <span class="sc-idx">05 &bull; FD Leak</span>
+        <span class="sc-name">Half-Close Leak</span>
+      </button>
+      <button type="button" class="scenario-btn" data-scenario="cleanclose">
+        <span class="sc-idx">06 &bull; Symmetric</span>
+        <span class="sc-name">Clean 4-Way Close</span>
+      </button>
+    </nav>
+
+    <!-- TELEMETRY STRIP -->
+    <section class="telemetry-grid" aria-label="Live socket telemetry">
+      <div class="metric-card">
+        <div class="metric-label">Socket A (Client)</div>
+        <div class="metric-val amber" id="metricStateA">CLOSED</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Socket B (Server)</div>
+        <div class="metric-val cyan" id="metricStateB">LISTEN</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Connection Sync</div>
+        <div class="metric-val emerald" id="metricSync">READY</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">In Flight</div>
+        <div class="metric-val" id="metricFlight">0 pkts</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Faults Injected</div>
+        <div class="metric-val crimson" id="metricFaults">0D / 0U / 0C</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">2MSL / Leak Timer</div>
+        <div class="metric-val violet" id="metricTimer">IDLE</div>
+      </div>
+    </section>
+
+    <!-- WIRE DIAGRAM PANEL -->
+    <section class="panel wire-panel" aria-label="Animated TCP wire diagram">
+      <div class="panel-head">
+        <div class="panel-title">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+            <title>Wire Diagram Icon</title>
+            <path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4"/>
+          </svg>
+          Live Wire Microscope
+        </div>
+        <div class="panel-hint">Click any moving packet capsule to intercept &amp; mutate it</div>
+      </div>
+
+      <div class="transport-bar">
+        <div class="transport-group">
+          <button id="btnPlayPause" type="button" class="cyan" aria-pressed="true">&#x23F8; Pause</button>
+          <button id="btnStep" type="button" title="Emit next scenario event or advance wire tick">&#x23ED; Step</button>
+          <button id="btnDeliverNext" type="button" title="Immediately deliver the closest packet in flight">&#x21E5; Flush Next</button>
+          <button id="btnEmitScenarioNext" type="button" class="emerald" title="Fire the next scripted packet in the active scenario">&#x25B6; Next Event</button>
+        </div>
+        <div class="speed-group" role="group" aria-label="Simulation speed">
+          <span>Speed</span>
+          <button type="button" class="speed-btn" data-speed="0.25">0.25x</button>
+          <button type="button" class="speed-btn active" data-speed="0.6">0.6x</button>
+          <button type="button" class="speed-btn" data-speed="1">1x</button>
+          <button type="button" class="speed-btn" data-speed="2">2x</button>
+        </div>
+      </div>
+
+      <div class="scenario-banner">
+        <div id="scenarioDesc"><strong>3-Way Handshake:</strong> Client calls <code>connect()</code> (SYN), Server replies SYN+ACK, Client sends final ACK to reach <code>ESTABLISHED</code>.</div>
+        <div id="syncBadge" class="divergence-pill synced">SYNCED &bull; READY</div>
+      </div>
+
+      <div class="wire-stage">
+        <svg id="wireSvg" viewBox="0 0 980 288" role="img" aria-label="Interactive animated SVG TCP wire diagram showing Socket A and Socket B exchanging packets that can be clicked mid-flight to drop, duplicate, or corrupt">
+          <title>Interactive TCP Wire Diagram</title>
+          <desc>Packets travel between Socket A (10.0.0.10:54120) and Socket B (10.0.0.42:443). Click any packet in flight to inject network faults.</desc>
+          <defs>
+            <linearGradient id="laneGrad" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.35"/>
+              <stop offset="50%" stop-color="#38bdf8" stop-opacity="0.16"/>
+              <stop offset="100%" stop-color="#22d3ee" stop-opacity="0.35"/>
+            </linearGradient>
+            <linearGradient id="sockAGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#19202b"/>
+              <stop offset="100%" stop-color="#0d121a"/>
+            </linearGradient>
+            <marker id="arrRight" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b" opacity="0.7"/>
+            </marker>
+            <marker id="arrLeft" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#22d3ee" opacity="0.7"/>
+            </marker>
+            <filter id="glowSoft" x="-30%" y="-30%" width="160%" height="160%">
+              <feGaussianBlur stdDeviation="3" result="blur"/>
+              <feMerge>
+                <feMergeNode in="blur"/>
+                <feMergeNode in="SourceGraphic"/>
+              </feMerge>
+            </filter>
+          </defs>
+
+          <!-- Background Channel Grid -->
+          <rect x="172" y="28" width="636" height="232" rx="10" fill="rgba(7,11,17,0.72)" stroke="#1a2433" stroke-width="1"/>
+          <line x1="331" y1="28" x2="331" y2="260" stroke="#152030" stroke-dasharray="4 6"/>
+          <line x1="490" y1="28" x2="490" y2="260" stroke="#1f2d40" stroke-dasharray="6 4"/>
+          <line x1="649" y1="28" x2="649" y2="260" stroke="#152030" stroke-dasharray="4 6"/>
+
+          <!-- Wire Axis Labels -->
+          <text x="490" y="48" text-anchor="middle" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="10" letter-spacing="1.2">UNRELIABLE IP WIRE &bull; RTT ~4.0s SIMULATED &bull; CLICK PACKET TO FAULT</text>
+
+          <!-- 3 Horizontal Wire Lanes -->
+          <g id="wireLanes">
+            <line x1="176" y1="98" x2="800" y2="98" stroke="#1f2b3d" stroke-width="2" marker-end="url(#arrRight)"/>
+            <line x1="176" y1="158" x2="800" y2="158" stroke="url(#laneGrad)" stroke-width="2" stroke-dasharray="6 5"/>
+            <line x1="804" y1="218" x2="180" y2="218" stroke="#1f2b3d" stroke-width="2" marker-end="url(#arrLeft)"/>
+
+            <text x="186" y="88" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="9">A &#x25B6; B</text>
+            <text x="490" y="149" text-anchor="middle" fill="#475569" font-family="JetBrains Mono, monospace" font-size="9">CROSS-OVER / DUP / INJECT LANE</text>
+            <text x="794" y="208" text-anchor="end" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="9">B &#x25B6; A</text>
+          </g>
+
+          <!-- Socket A Endpoint -->
+          <g id="endpointA">
+            <rect x="14" y="28" width="150" height="232" rx="10" fill="url(#sockAGrad)" stroke="#f59e0b" stroke-width="1.5"/>
+            <rect x="14" y="28" width="150" height="30" rx="10" fill="rgba(245,158,11,0.12)"/>
+            <line x1="14" y1="58" x2="164" y2="58" stroke="rgba(245,158,11,0.3)"/>
+            <text x="89" y="48" text-anchor="middle" fill="#fbbf24" font-family="Syne, sans-serif" font-size="13" font-weight="700">SOCKET A</text>
+            <text x="89" y="78" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, monospace" font-size="10">10.0.0.10:54120</text>
+            <rect x="26" y="92" width="126" height="34" rx="6" fill="#070a0f" stroke="rgba(245,158,11,0.5)"/>
+            <text id="svgStateA" x="89" y="114" text-anchor="middle" fill="#fde68a" font-family="JetBrains Mono, monospace" font-size="12" font-weight="700">CLOSED</text>
+            <text id="svgSeqA" x="89" y="152" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, monospace" font-size="10">SND: 1000</text>
+            <text id="svgAckA" x="89" y="170" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, monospace" font-size="10">RCV: 0</text>
+            <text id="svgMetaA" x="89" y="198" text-anchor="middle" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="9.5">FD: OPEN</text>
+            <rect id="svgGlowA" x="26" y="216" width="126" height="28" rx="5" fill="rgba(16,185,129,0.1)" stroke="rgba(16,185,129,0.35)"/>
+            <text id="svgFlagA" x="89" y="234" text-anchor="middle" fill="#6ee7b7" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700">IDLE</text>
+          </g>
+
+          <!-- Socket B Endpoint -->
+          <g id="endpointB">
+            <rect x="816" y="28" width="150" height="232" rx="10" fill="url(#sockAGrad)" stroke="#22d3ee" stroke-width="1.5"/>
+            <rect x="816" y="28" width="150" height="30" rx="10" fill="rgba(34,211,238,0.12)"/>
+            <line x1="816" y1="58" x2="966" y2="58" stroke="rgba(34,211,238,0.3)"/>
+            <text x="891" y="48" text-anchor="middle" fill="#67e8f9" font-family="Syne, sans-serif" font-size="13" font-weight="700">SOCKET B</text>
+            <text x="891" y="78" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, monospace" font-size="10">10.0.0.42:443</text>
+            <rect x="828" y="92" width="126" height="34" rx="6" fill="#070a0f" stroke="rgba(34,211,238,0.5)"/>
+            <text id="svgStateB" x="891" y="114" text-anchor="middle" fill="#a5f3fc" font-family="JetBrains Mono, monospace" font-size="12" font-weight="700">LISTEN</text>
+            <text id="svgSeqB" x="891" y="152" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, monospace" font-size="10">SND: 5000</text>
+            <text id="svgAckB" x="891" y="170" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, monospace" font-size="10">RCV: 0</text>
+            <text id="svgMetaB" x="891" y="198" text-anchor="middle" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="9.5">FD: LISTENING</text>
+            <rect id="svgGlowB" x="828" y="216" width="126" height="28" rx="5" fill="rgba(34,211,238,0.1)" stroke="rgba(34,211,238,0.35)"/>
+            <text id="svgFlagB" x="891" y="234" text-anchor="middle" fill="#67e8f9" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700">PASSIVE</text>
+          </g>
+
+          <!-- Dynamic Ghost / Dropped Layer -->
+          <g id="ghostLayer"></g>
+          <!-- Dynamic Active Packets Layer -->
+          <g id="packetLayer"></g>
+        </svg>
+      </div>
+
+      <!-- Inline Fault Injection Dock (shows when any packet is clicked) -->
+      <div id="faultDock" class="fault-dock" role="region" aria-label="Selected packet fault injector">
+        <div class="fault-info">
+          <div class="fault-title" id="faultTitle">No packet selected</div>
+          <div class="fault-sub" id="faultSub">Click any packet mid-flight to inject a fault.</div>
+        </div>
+        <div class="fault-actions">
+          <button id="btnFaultDrop" type="button" class="crimson">&#x2715; Drop</button>
+          <button id="btnFaultDup" type="button" class="violet">&#x29C9; Duplicate</button>
+          <button id="btnFaultCorrupt" type="button" class="orange">&#x26A1; Corrupt CRC/SEQ</button>
+          <button id="btnFaultRst" type="button" class="crimson">&#x21C4; Forge RST Back</button>
+          <button id="btnFaultDeliver" type="button" class="emerald">&#x21E5; Deliver Now</button>
+          <button id="btnFaultClose" type="button" aria-label="Dismiss fault controls">Close</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- MANUAL SOCKET CONTROLS -->
+    <section class="socket-deck" aria-label="Manual socket action controls">
+      <div class="socket-card sock-a">
+        <div class="sock-header">
+          <div class="sock-name" style="color:var(--amber)">
+            Socket A <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);font-weight:400">10.0.0.10:54120</span>
+          </div>
+          <span class="sock-badge" id="cardStateA" style="color:#fde68a;border-color:rgba(245,158,11,0.45)">CLOSED</span>
+        </div>
+        <div class="sock-regs">
+          <div class="reg-cell"><span>SND.UNA</span><strong id="regUnaA">1000</strong></div>
+          <div class="reg-cell"><span>SND.NXT</span><strong id="regNxtA">1000</strong></div>
+          <div class="reg-cell"><span>RCV.NXT</span><strong id="regRcvA">0</strong></div>
+          <div class="reg-cell"><span>WIN</span><strong id="regWinA">64240</strong></div>
+        </div>
+        <div class="sock-actions">
+          <button id="btnAOpen" type="button" class="amber">Active Open (SYN)</button>
+          <button id="btnAData" type="button" class="emerald">Send Data (PSH)</button>
+          <button id="btnAClose" type="button" class="orange">Close (FIN)</button>
+          <button id="btnARst" type="button" class="crimson">Inject RST</button>
+          <button id="btnARetx" type="button" class="violet">Retransmit</button>
+        </div>
+      </div>
+
+      <div class="socket-card sock-b">
+        <div class="sock-header">
+          <div class="sock-name" style="color:var(--cyan)">
+            Socket B <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);font-weight:400">10.0.0.42:443</span>
+          </div>
+          <span class="sock-badge" id="cardStateB" style="color:#a5f3fc;border-color:rgba(34,211,238,0.45)">LISTEN</span>
+        </div>
+        <div class="sock-regs">
+          <div class="reg-cell"><span>SND.UNA</span><strong id="regUnaB">5000</strong></div>
+          <div class="reg-cell"><span>SND.NXT</span><strong id="regNxtB">5000</strong></div>
+          <div class="reg-cell"><span>RCV.NXT</span><strong id="regRcvB">0</strong></div>
+          <div class="reg-cell"><span>WIN</span><strong id="regWinB">65535</strong></div>
+        </div>
+        <div class="sock-actions">
+          <button id="btnBListen" type="button" class="cyan">Listen</button>
+          <button id="btnBOpen" type="button" class="cyan">Active Open (SYN)</button>
+          <button id="btnBData" type="button" class="emerald">Send Data (PSH)</button>
+          <button id="btnBClose" type="button" class="orange">Close (FIN)</button>
+          <button id="btnBRst" type="button" class="crimson">Inject RST</button>
+          <button id="btnBLeak" type="button" aria-pressed="false" title="When ON, Socket B ACKs FIN into CLOSE_WAIT and forgets to call close()">Leak Mode: OFF</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- DUAL RFC 9293 STATE MACHINE WALL -->
+    <section class="panel wall-panel" aria-label="Dual RFC 9293 TCP State Machine Wall">
+      <div class="panel-head">
+        <div class="panel-title">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+            <title>State Machine Icon</title>
+            <circle cx="5" cy="12" r="3"/><circle cx="19" cy="6" r="3"/><circle cx="19" cy="18" r="3"/>
+            <path d="M8 11l8-4M8 13l8 4"/>
+          </svg>
+          RFC 9293 State Machine Wall (Dual Live Graphs)
+        </div>
+        <div class="panel-hint">Tap any state node to inspect its RFC transition rules</div>
+      </div>
+      <div class="wall-grid">
+        <div class="fsm-pane">
+          <div class="fsm-pane-head">
+            <span style="color:var(--amber);font-weight:700">SOCKET A &mdash; STATE GRAPH</span>
+            <span id="fsmLabelA" style="color:var(--text-dim)">CLOSED</span>
+          </div>
+          <svg id="fsmSvgA" class="fsm-svg" viewBox="0 0 500 320" role="img" aria-label="Socket A RFC 9293 TCP state transition diagram">
+            <title>Socket A TCP State Machine</title>
+          </svg>
+        </div>
+        <div class="fsm-pane">
+          <div class="fsm-pane-head">
+            <span style="color:var(--cyan);font-weight:700">SOCKET B &mdash; STATE GRAPH</span>
+            <span id="fsmLabelB" style="color:var(--text-dim)">LISTEN</span>
+          </div>
+          <svg id="fsmSvgB" class="fsm-svg" viewBox="0 0 500 320" role="img" aria-label="Socket B RFC 9293 TCP state transition diagram">
+            <title>Socket B TCP State Machine</title>
+          </svg>
+        </div>
+      </div>
+      <div class="state-inspector" id="stateInspector">
+        <span><code id="inspStateName">ESTABLISHED</code> <span id="inspStateDesc">Open bidirectional data channel. Both peers exchange segments and advance SND.UNA / RCV.NXT.</span></span>
+        <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted)">RFC 9293 &sect;3.3.2</span>
+      </div>
+    </section>
+
+    <!-- WIRE CAPTURE LOG + HEADER INSPECTOR -->
+    <section class="inspector-grid" aria-label="Wire capture log and TCP header microscope">
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">Wire Capture Trace</div>
+          <div class="log-controls" role="group" aria-label="Filter capture log">
+            <button type="button" class="active" data-filter="all">All</button>
+            <button type="button" data-filter="faults">Faults</button>
+            <button type="button" data-filter="rst">RST</button>
+            <button type="button" id="btnClearLog">Clear</button>
+          </div>
+        </div>
+        <div class="log-scroll">
+          <table class="log-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Dir</th>
+                <th>Flags</th>
+                <th>SEQ / ACK</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="logBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">20-Byte TCP Header Microscope</div>
+          <div class="panel-hint" id="hdrPktId">Select a packet</div>
+        </div>
+        <div class="header-body">
+          <div class="tcp-bitgrid">
+            <div class="hdr-cell span-2">
+              <span class="lbl">Source Port (16b)</span>
+              <span class="val" id="hdrSrc">&mdash;</span>
+            </div>
+            <div class="hdr-cell span-2">
+              <span class="lbl">Destination Port (16b)</span>
+              <span class="val" id="hdrDst">&mdash;</span>
+            </div>
+            <div class="hdr-cell span-4" id="hdrSeqCell">
+              <span class="lbl">Sequence Number (32b)</span>
+              <span class="val" id="hdrSeq">&mdash;</span>
+            </div>
+            <div class="hdr-cell span-4">
+              <span class="lbl">Acknowledgment Number (32b)</span>
+              <span class="val" id="hdrAck">&mdash;</span>
+            </div>
+            <div class="hdr-cell span-4">
+              <span class="lbl">Control Bits (CWR &middot; ECE &middot; URG &middot; ACK &middot; PSH &middot; RST &middot; SYN &middot; FIN)</span>
+              <div class="flags-row" id="hdrFlags">
+                <div class="flag-bit">CWR</div>
+                <div class="flag-bit">ECE</div>
+                <div class="flag-bit">URG</div>
+                <div class="flag-bit">ACK</div>
+                <div class="flag-bit">PSH</div>
+                <div class="flag-bit">RST</div>
+                <div class="flag-bit">SYN</div>
+                <div class="flag-bit">FIN</div>
+              </div>
+            </div>
+            <div class="hdr-cell span-2">
+              <span class="lbl">Window Size (16b)</span>
+              <span class="val" id="hdrWin">&mdash;</span>
+            </div>
+            <div class="hdr-cell span-2" id="hdrCrcCell">
+              <span class="lbl">Checksum (16b)</span>
+              <span class="val" id="hdrCrc">&mdash;</span>
+            </div>
+          </div>
+          <div class="hex-dump" id="hdrHex">00 00 00 00  00 00 00 00  00 00 00 00  50 00 00 00  00 00 00 00</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PROTOCOL REFERENCE -->
+    <section class="ref-section" aria-label="TCP failure mode reference">
+      <h2 class="ref-heading">Field Notes: How Sockets Diverge</h2>
+      <div class="ref-grid">
+        <article class="ref-card">
+          <h3>01 &bull; Simultaneous Open</h3>
+          <p>Both peers emit <code>SYN</code> while in <code>CLOSED</code>. Crossing SYNs move both endpoints from <code>SYN_SENT</code> to <code>SYN_RCVD</code> without ever visiting <code>LISTEN</code>, then both ACK to reach <code>ESTABLISHED</code>.</p>
+        </article>
+        <article class="ref-card">
+          <h3>02 &bull; RST Injection</h3>
+          <p>An in-window <code>RST</code> tears down a socket directly to <code>CLOSED</code>. If the peer never receives it (or is dropped mid-flight), one side holds a phantom <code>ESTABLISHED</code> connection until the next write fails.</p>
+        </article>
+        <article class="ref-card">
+          <h3>03 &bull; TIME_WAIT &amp; 2MSL</h3>
+          <p>The active closer lingers in <code>TIME_WAIT</code> for 2MSL to absorb delayed duplicates and re-ACK a lost final <code>ACK</code>. Triggering a duplicate packet here proves why ports cannot be instantly reused.</p>
+        </article>
+        <article class="ref-card">
+          <h3>04 &bull; Half-Close Leaks</h3>
+          <p>When Socket A sends <code>FIN</code> and Socket B replies <code>ACK</code> without calling <code>close()</code>, A stalls in <code>FIN_WAIT_2</code> while B accumulates leaked file descriptors in <code>CLOSE_WAIT</code>.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- FOOTER -->
+    <footer>
+      <div>Engineered by Neal Frazier Tech (@1nc0gn30) &bull; NullAI Platform</div>
+      <div class="footer-links">
+        <a href="https://www.nealfrazier.tech/autopilot-100" target="_blank" rel="noopener noreferrer">Autopilot 100</a>
+        <a href="https://x.com/nealfraziertech" target="_blank" rel="noopener noreferrer">@nealfraziertech</a>
+        <a href="https://buy.stripe.com/3cIfZg27PdKo2D64Ocfw40X" target="_blank" rel="noopener noreferrer" class="coffee">&#x2615; Buy Us a Coffee</a>
+      </div>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const SVG_NS = 'http://www.w3.org/2000/svg';
+
+      const STATE_DOCS = {
+        CLOSED: 'No connection exists. Endpoint drops unexpected segments or replies with RST.',
+        LISTEN: 'Passive open awaiting an incoming SYN segment from any remote peer.',
+        SYN_SENT: 'Active open sent SYN and waits for a matching SYN+ACK (or simultaneous SYN).',
+        SYN_RCVD: 'Received SYN and sent SYN+ACK; waiting for final ACK to confirm reachability.',
+        ESTABLISHED: 'Open full-duplex byte stream. Data segments advance SND.NXT and RCV.NXT.',
+        FIN_WAIT_1: 'Local app called close() and sent FIN; waiting for ACK or simultaneous FIN.',
+        FIN_WAIT_2: 'Our FIN was ACKed. Waiting for peer FIN (stalls here during a half-close leak).',
+        CLOSE_WAIT: 'Peer closed its write half; local app must call close() or leak this socket FD.',
+        CLOSING: 'Both peers sent FIN simultaneously before seeing each other’s ACK.',
+        LAST_ACK: 'Local app called close() after peer FIN; waiting for final ACK before CLOSED.',
+        TIME_WAIT: 'Waiting 2MSL after final ACK so duplicate segments expire and lost ACKs can repeat.'
+      };
+
+      // Dual SVG state machine layout (viewBox 500x320)
+      const FSM_NODES = [
+        { id: 'CLOSED',      x: 250, y: 26,  w: 84 },
+        { id: 'LISTEN',      x: 92,  y: 76,  w: 84 },
+        { id: 'SYN_SENT',    x: 408, y: 76,  w: 90 },
+        { id: 'SYN_RCVD',    x: 250, y: 112, w: 92 },
+        { id: 'ESTABLISHED', x: 250, y: 162, w: 114 },
+        { id: 'FIN_WAIT_1',  x: 100, y: 212, w: 94 },
+        { id: 'CLOSE_WAIT',  x: 400, y: 212, w: 94 },
+        { id: 'CLOSING',     x: 250, y: 218, w: 86 },
+        { id: 'FIN_WAIT_2',  x: 100, y: 268, w: 94 },
+        { id: 'LAST_ACK',    x: 400, y: 268, w: 90 },
+        { id: 'TIME_WAIT',   x: 250, y: 288, w: 96 }
+      ];
+
+      const FSM_EDGES = [
+        ['CLOSED', 'LISTEN'],
+        ['CLOSED', 'SYN_SENT'],
+        ['LISTEN', 'SYN_RCVD'],
+        ['SYN_SENT', 'SYN_RCVD'],
+        ['SYN_SENT', 'ESTABLISHED'],
+        ['SYN_RCVD', 'ESTABLISHED'],
+        ['ESTABLISHED', 'FIN_WAIT_1'],
+        ['ESTABLISHED', 'CLOSE_WAIT'],
+        ['FIN_WAIT_1', 'FIN_WAIT_2'],
+        ['FIN_WAIT_1', 'CLOSING'],
+        ['FIN_WAIT_1', 'TIME_WAIT'],
+        ['FIN_WAIT_2', 'TIME_WAIT'],
+        ['CLOSING', 'TIME_WAIT'],
+        ['CLOSE_WAIT', 'LAST_ACK'],
+        ['LAST_ACK', 'CLOSED'],
+        ['TIME_WAIT', 'CLOSED']
+      ];
+
+      const SCENARIOS = {
+        handshake: {
+          title: '3-Way Handshake',
+          desc: '<strong>3-Way Handshake:</strong> Click any packet mid-flight to stall SYN, duplicate SYN+ACK, or corrupt the final ACK before sockets reach <code>ESTABLISHED</code>.',
+          initA: 'CLOSED',
+          initB: 'LISTEN',
+          leakB: false,
+          steps: [
+            { side: 'A', action: 'SYN', delay: 0.4 }
+          ]
+        },
+        simultaneous: {
+          title: 'Simultaneous Open',
+          desc: '<strong>Simultaneous Open:</strong> Both peers start in <code>CLOSED</code> and emit <code>SYN</code> together. Crossed SYNs move both to <code>SYN_RCVD</code> without ever using <code>LISTEN</code>.',
+          initA: 'CLOSED',
+          initB: 'CLOSED',
+          leakB: false,
+          steps: [
+            { side: 'A', action: 'SYN', delay: 0.2 },
+            { side: 'B', action: 'SYN', delay: 0.45 }
+          ]
+        },
+        rst: {
+          title: 'RST Injection',
+          desc: '<strong>RST Injection:</strong> Connection starts <code>ESTABLISHED</code>. An injected <code>RST</code> tears down the receiver to <code>CLOSED</code> — drop it mid-flight to watch a phantom half-open socket!',
+          initA: 'ESTABLISHED',
+          initB: 'ESTABLISHED',
+          leakB: false,
+          steps: [
+            { side: 'A', action: 'DATA', delay: 0.2 },
+            { side: 'B', action: 'RST', delay: 1.5 }
+          ]
+        },
+        timewait: {
+          title: 'TIME_WAIT & 2MSL',
+          desc: '<strong>TIME_WAIT &amp; Duplicate:</strong> Socket A closes gracefully into <code>TIME_WAIT</code> while a delayed duplicate segment arrives from the old sequence space.',
+          initA: 'ESTABLISHED',
+          initB: 'ESTABLISHED',
+          leakB: false,
+          steps: [
+            { side: 'A', action: 'FIN', delay: 0.2 },
+            { side: 'B', action: 'DUP_OLD', delay: 2.3 }
+          ]
+        },
+        halfclose: {
+          title: 'Half-Close Leak',
+          desc: '<strong>Half-Close Leak:</strong> Socket B ACKs A’s <code>FIN</code> into <code>CLOSE_WAIT</code> with <em>Leak Mode ON</em> (forgetting to call <code>close()</code>), pinning A in <code>FIN_WAIT_2</code>.',
+          initA: 'ESTABLISHED',
+          initB: 'ESTABLISHED',
+          leakB: true,
+          steps: [
+            { side: 'A', action: 'FIN', delay: 0.25 }
+          ]
+        },
+        cleanclose: {
+          title: 'Clean 4-Way Close',
+          desc: '<strong>Clean 4-Way Close:</strong> Full symmetric FIN &rarr; ACK &rarr; FIN &rarr; ACK teardown ending in <code>TIME_WAIT</code> (2MSL) then <code>CLOSED</code>.',
+          initA: 'ESTABLISHED',
+          initB: 'ESTABLISHED',
+          leakB: false,
+          steps: [
+            { side: 'A', action: 'FIN', delay: 0.25 }
+          ]
+        }
+      };
+
+      const state = {
+        scenario: 'handshake',
+        running: true,
+        speed: 0.6,
+        autoRto: true,
+        simTime: 0,
+        pktSeqId: 1,
+        selectedPktId: null,
+        selectedLogId: null,
+        inspectedState: 'ESTABLISHED',
+        logFilter: 'all',
+        faultCounts: { drop: 0, dup: 0, corrupt: 0 },
+        leakModeB: false,
+        pendingQueue: [],
+        packets: [],
+        ghosts: [],
+        logs: [],
+        sockets: {
+          A: makeSocket('A', 54120, 1000, 64240),
+          B: makeSocket('B', 443,   5000, 65535)
+        },
+        lastTransition: { A: null, B: null }
+      };
+
+      function makeSocket(id, port, iss, win) {
+        return {
+          id,
+          ip: id === 'A' ? '10.0.0.10' : '10.0.0.42',
+          port,
+          state: 'CLOSED',
+          iss,
+          irs: 0,
+          snd_una: iss,
+          snd_nxt: iss,
+          rcv_nxt: 0,
+          window: win,
+          rtoTimer: 0,
+          lastSent: null,
+          timeWaitTimer: 0,
+          leakTicks: 0,
+          halfCloseLeak: false
+        };
+      }
+
+      // DOM refs
+      const el = (id) => document.getElementById(id);
+      const wireSvg = el('wireSvg');
+      const packetLayer = el('packetLayer');
+      const ghostLayer = el('ghostLayer');
+      const logBody = el('logBody');
+      const toastEl = el('toast');
+      let toastTimer = null;
+
+      function toast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2600);
+      }
+
+      function computeChecksum(pkt) {
+        if (pkt.corrupt) return 0xDEAD;
+        const flagByte = (pkt.flags.fin ? 1 : 0) |
+          (pkt.flags.syn ? 2 : 0) |
+          (pkt.flags.rst ? 4 : 0) |
+          (pkt.flags.psh ? 8 : 0) |
+          (pkt.flags.ack ? 16 : 0);
+        const raw = (pkt.srcPort * 7 + pkt.dstPort * 3 + pkt.seq + pkt.ack + flagByte * 257 + pkt.len * 13) & 0xFFFF;
+        return raw ^ 0xA55A;
+      }
+
+      function flagsLabel(flags) {
+        const list = [];
+        if (flags.syn) list.push('SYN');
+        if (flags.fin) list.push('FIN');
+        if (flags.rst) list.push('RST');
+        if (flags.psh) list.push('PSH');
+        if (flags.ack) list.push('ACK');
+        return list.length ? list.join('+') : 'NONE';
+      }
+
+      function packetColor(pkt) {
+        if (pkt.corrupt) return { fill: '#2a0f14', stroke: '#f43f5e', text: '#fecdd3' };
+        if (pkt.flags.rst) return { fill: '#2d0c15', stroke: '#fb7185', text: '#ffe4e6' };
+        if (pkt.dup) return { fill: '#1e1636', stroke: '#a78bfa', text: '#ede9fe' };
+        if (pkt.flags.syn) return { fill: '#261b08', stroke: '#f59e0b', text: '#fde68a' };
+        if (pkt.flags.fin) return { fill: '#2a1608', stroke: '#fb923c', text: '#fed7aa' };
+        if (pkt.flags.psh) return { fill: '#0b252c', stroke: '#22d3ee', text: '#cffafe' };
+        return { fill: '#08231a', stroke: '#10b981', text: '#a7f3d0' };
+      }
+
+      function setSocketState(sock, nextState) {
+        if (sock.state !== nextState) {
+          state.lastTransition[sock.id] = { from: sock.state, to: nextState };
+          sock.state = nextState;
+          if (nextState === 'TIME_WAIT') {
+            sock.timeWaitTimer = 9.0; // simulated 2MSL countdown
+          } else {
+            sock.timeWaitTimer = 0;
+          }
+          if (nextState !== 'CLOSE_WAIT') {
+            sock.leakTicks = 0;
+            sock.halfCloseLeak = false;
+          }
+        }
+      }
+
+      function emitPacket(fromId, opts) {
+        const src = state.sockets[fromId];
+        const toId = fromId === 'A' ? 'B' : 'A';
+        const dst = state.sockets[toId];
+        const flags = Object.assign({ syn: false, ack: false, fin: false, rst: false, psh: false }, opts.flags);
+        const len = opts.len || 0;
+        const seq = opts.seq !== undefined ? opts.seq : src.snd_nxt;
+        const ack = opts.ack !== undefined ? opts.ack : (flags.ack ? dst.rcv_nxt || src.rcv_nxt : 0);
+
+        // Choose lane: A->B uses 0 (top), B->A uses 2 (bottom), dup/injected/rst uses 1 (center)
+        let lane = fromId === 'A' ? 0 : 2;
+        if (opts.dup || opts.lane === 1 || flags.rst || opts.corrupt) {
+          lane = 1;
+        }
+
+        const pkt = {
+          id: state.pktSeqId++,
+          from: fromId,
+          to: toId,
+          srcPort: src.port,
+          dstPort: dst.port,
+          seq,
+          ack,
+          len,
+          window: src.window,
+          flags,
+          lane,
+          progress: opts.progress || 0,
+          duration: opts.duration || 4.0,
+          dup: Boolean(opts.dup),
+          corrupt: Boolean(opts.corrupt),
+          retransmit: Boolean(opts.retransmit),
+          forged: Boolean(opts.forged),
+          dropped: false,
+          note: opts.note || ''
+        };
+        pkt.checksum = computeChecksum(pkt);
+
+        if (!opts.skipSeqAdvance && !opts.dup && !opts.forged && !opts.retransmit) {
+          const advance = (flags.syn ? 1 : 0) + (flags.fin ? 1 : 0) + len;
+          if (advance > 0) src.snd_nxt += advance;
+          if (advance > 0 && !flags.rst) {
+            src.lastSent = { from: fromId, flags: { ...flags }, seq, ack, len };
+            src.rtoTimer = 6.8;
+          }
+        }
+
+        state.packets.push(pkt);
+        addLogEntry(pkt, opts.note || (opts.dup ? 'DUP EMIT' : opts.retransmit ? 'RTO RETX' : 'IN FLIGHT'));
+        renderHeaderInspector(pkt);
+        return pkt;
+      }
+
+      function addLogEntry(pkt, status, overrideDir) {
+        const entry = {
+          id: Date.now() + Math.random(),
+          time: state.simTime.toFixed(1) + 's',
+          pktId: pkt.id,
+          dir: overrideDir || `${pkt.from} → ${pkt.to}`,
+          label: flagsLabel(pkt.flags),
+          seqAck: `S:${pkt.seq} A:${pkt.ack}${pkt.len ? ` L:${pkt.len}` : ''}`,
+          status,
+          isFault: Boolean(pkt.corrupt || pkt.dup || pkt.dropped || /DROP|CORRUPT|FORGE|LEAK|DUP|INVALID/.test(status)),
+          isRst: Boolean(pkt.flags.rst),
+          snapshot: JSON.parse(JSON.stringify(pkt))
+        };
+        state.logs.unshift(entry);
+        if (state.logs.length > 80) state.logs.pop();
+        renderLog();
+      }
+
+      // Authentic simplified RFC 9293 segment processor
+      function deliverPacket(pkt) {
+        const dst = state.sockets[pkt.to];
+        const src = state.sockets[pkt.from];
+
+        if (pkt.corrupt) {
+          addLogEntry(pkt, 'CORRUPT CRC DROP', `${pkt.from} ✕ ${pkt.to}`);
+          toast(`Socket ${pkt.to} rejected #${pkt.id}: bad checksum (0xDEAD)`);
+          if (dst.state === 'ESTABLISHED') {
+            // Send challenge ACK back
+            emitPacket(pkt.to, {
+              flags: { ack: true },
+              seq: dst.snd_nxt,
+              ack: dst.rcv_nxt,
+              forged: false,
+              skipSeqAdvance: true,
+              note: 'CHALLENGE ACK'
+            });
+          }
+          return;
+        }
+
+        // Duplicate segment inside TIME_WAIT
+        if (dst.state === 'TIME_WAIT' && (pkt.dup || pkt.seq < dst.rcv_nxt)) {
+          addLogEntry(pkt, '2MSL ABSORBED DUP', `${pkt.from} → ${pkt.to}`);
+          dst.timeWaitTimer = 9.0; // restart 2MSL
+          if (pkt.flags.fin) {
+            emitPacket(pkt.to, {
+              flags: { ack: true },
+              seq: dst.snd_nxt,
+              ack: dst.rcv_nxt,
+              skipSeqAdvance: true,
+              note: 'RE-ACK FIN (2MSL)'
+            });
+          }
+          toast(`TIME_WAIT absorbed delayed duplicate #${pkt.id} and reset 2MSL`);
+          return;
+        }
+
+        // RST handling
+        if (pkt.flags.rst) {
+          if (dst.state === 'CLOSED' || dst.state === 'LISTEN') {
+            addLogEntry(pkt, 'RST IGNORED', `${pkt.from} → ${pkt.to}`);
+            return;
+          }
+          setSocketState(dst, 'CLOSED');
+          dst.rtoTimer = 0;
+          dst.lastSent = null;
+          addLogEntry(pkt, 'RST → CLOSED', `${pkt.from} ⚡ ${pkt.to}`);
+          toast(`Socket ${pkt.to} reset to CLOSED by RST #${pkt.id}`);
+          return;
+        }
+
+        // ACK update
+        if (pkt.flags.ack && pkt.ack > dst.snd_una) {
+          dst.snd_una = pkt.ack;
+          if (dst.snd_una >= dst.snd_nxt) {
+            dst.rtoTimer = 0;
+            dst.lastSent = null;
+          }
+        }
+
+        switch (dst.state) {
+          case 'CLOSED':
+            addLogEntry(pkt, 'REFUSED (SEND RST)', `${pkt.from} → ${pkt.to}`);
+            emitPacket(pkt.to, {
+              flags: { rst: true, ack: true },
+              seq: 0,
+              ack: pkt.seq + 1,
+              skipSeqAdvance: true,
+              note: 'CLOSED PORT RST'
+            });
+            break;
+
+          case 'LISTEN':
+            if (pkt.flags.syn && !pkt.flags.ack) {
+              dst.irs = pkt.seq;
+              dst.rcv_nxt = pkt.seq + 1;
+              setSocketState(dst, 'SYN_RCVD');
+              addLogEntry(pkt, 'RCV SYN → SYN_RCVD');
+              emitPacket(pkt.to, {
+                flags: { syn: true, ack: true },
+                seq: dst.snd_nxt,
+                ack: dst.rcv_nxt,
+                note: 'SYN+ACK'
+              });
+            }
+            break;
+
+          case 'SYN_SENT':
+            if (pkt.flags.syn && pkt.flags.ack) {
+              dst.irs = pkt.seq;
+              dst.rcv_nxt = pkt.seq + 1;
+              setSocketState(dst, 'ESTABLISHED');
+              addLogEntry(pkt, 'RCV SYN+ACK → ESTAB');
+              emitPacket(pkt.to, {
+                flags: { ack: true },
+                seq: dst.snd_nxt,
+                ack: dst.rcv_nxt,
+                skipSeqAdvance: true,
+                note: '3W-HS ACK'
+              });
+            } else if (pkt.flags.syn && !pkt.flags.ack) {
+              // Simultaneous Open!
+              dst.irs = pkt.seq;
+              dst.rcv_nxt = pkt.seq + 1;
+              setSocketState(dst, 'SYN_RCVD');
+              addLogEntry(pkt, 'CROSS SYN → SYN_RCVD');
+              emitPacket(pkt.to, {
+                flags: { syn: true, ack: true },
+                seq: dst.iss,
+                ack: dst.rcv_nxt,
+                skipSeqAdvance: true,
+                note: 'SIMUL SYN+ACK'
+              });
+            }
+            break;
+
+          case 'SYN_RCVD':
+            if (pkt.flags.ack) {
+              setSocketState(dst, 'ESTABLISHED');
+              dst.rtoTimer = 0;
+              dst.lastSent = null;
+              addLogEntry(pkt, 'RCV ACK → ESTAB');
+            } else if (pkt.flags.syn) {
+              addLogEntry(pkt, 'DUP SYN IN SYN_RCVD');
+            }
+            break;
+
+          case 'ESTABLISHED':
+            if (pkt.flags.syn && !pkt.flags.ack) {
+              addLogEntry(pkt, 'DUP SYN → CHALLENGE');
+              emitPacket(pkt.to, {
+                flags: { ack: true },
+                seq: dst.snd_nxt,
+                ack: dst.rcv_nxt,
+                skipSeqAdvance: true,
+                note: 'CHALLENGE ACK'
+              });
+              return;
+            }
+            if (pkt.len > 0) {
+              if (pkt.seq >= dst.rcv_nxt) {
+                dst.rcv_nxt = pkt.seq + pkt.len;
+                addLogEntry(pkt, `DATA +${pkt.len}B ACKED`);
+              } else {
+                addLogEntry(pkt, 'DUP DATA IGNORED');
+              }
+              emitPacket(pkt.to, {
+                flags: { ack: true },
+                seq: dst.snd_nxt,
+                ack: dst.rcv_nxt,
+                skipSeqAdvance: true,
+                note: 'DATA ACK'
+              });
+            }
+            if (pkt.flags.fin) {
+              dst.rcv_nxt = Math.max(dst.rcv_nxt, pkt.seq + 1);
+              setSocketState(dst, 'CLOSE_WAIT');
+              addLogEntry(pkt, 'RCV FIN → CLOSE_WAIT');
+              emitPacket(pkt.to, {
+                flags: { ack: true },
+                seq: dst.snd_nxt,
+                ack: dst.rcv_nxt,
+                skipSeqAdvance: true,
+                note: 'FIN ACK'
+              });
+              if (dst.id === 'B' && state.leakModeB) {
+                dst.halfCloseLeak = true;
+                toast('Half-Close Leak: Socket B stayed in CLOSE_WAIT without calling close()');
+              } else if (state.scenario === 'cleanclose' || state.scenario === 'timewait') {
+                // Schedule passive closer FIN
+                state.pendingQueue.push({
+                  in: 1.0,
+                  run: () => {
+                    if (dst.state === 'CLOSE_WAIT') {
+                      setSocketState(dst, 'LAST_ACK');
+                      emitPacket(dst.id, {
+                        flags: { fin: true, ack: true },
+                        seq: dst.snd_nxt,
+                        ack: dst.rcv_nxt,
+                        note: 'PASSIVE FIN'
+                      });
+                    }
+                  }
+                });
+              }
+            }
+            if (!pkt.len && !pkt.flags.fin && pkt.flags.ack) {
+              addLogEntry(pkt, pkt.dup ? 'DUP ACK OBSERVED' : 'ACK PROCESSED');
+            }
+            break;
+
+          case 'FIN_WAIT_1':
+            if (pkt.flags.fin && pkt.flags.ack) {
+              dst.rcv_nxt = Math.max(dst.rcv_nxt, pkt.seq + 1);
+              setSocketState(dst, 'TIME_WAIT');
+              addLogEntry(pkt, 'FIN+ACK → TIME_WAIT');
+              emitPacket(pkt.to, {
+                flags: { ack: true },
+                seq: dst.snd_nxt,
+                ack: dst.rcv_nxt,
+                skipSeqAdvance: true,
+                note: 'FINAL ACK'
+              });
+            } else if (pkt.flags.fin) {
+              dst.rcv_nxt = Math.max(dst.rcv_nxt, pkt.seq + 1);
+              setSocketState(dst, 'CLOSING');
+              addLogEntry(pkt, 'SIMUL FIN → CLOSING');
+              emitPacket(pkt.to, {
+                flags: { ack: true },
+                seq: dst.snd_nxt,
+                ack: dst.rcv_nxt,
+                skipSeqAdvance: true,
+                note: 'CLOSING ACK'
+              });
+            } else if (pkt.flags.ack) {
+              setSocketState(dst, 'FIN_WAIT_2');
+              addLogEntry(pkt, 'FIN ACKED → FIN_WAIT_2');
+            }
+            break;
+
+          case 'FIN_WAIT_2':
+            if (pkt.flags.fin) {
+              dst.rcv_nxt = Math.max(dst.rcv_nxt, pkt.seq + 1);
+              setSocketState(dst, 'TIME_WAIT');
+              addLogEntry(pkt, 'PEER FIN → TIME_WAIT');
+              emitPacket(pkt.to, {
+                flags: { ack: true },
+                seq: dst.snd_nxt,
+                ack: dst.rcv_nxt,
+                skipSeqAdvance: true,
+                note: 'FINAL ACK'
+              });
+            } else {
+              addLogEntry(pkt, 'RCV IN FIN_WAIT_2');
+            }
+            break;
+
+          case 'CLOSING':
+            if (pkt.flags.ack) {
+              setSocketState(dst, 'TIME_WAIT');
+              addLogEntry(pkt, 'ACK → TIME_WAIT');
+            }
+            break;
+
+          case 'LAST_ACK':
+            if (pkt.flags.ack) {
+              setSocketState(dst, 'CLOSED');
+              dst.rtoTimer = 0;
+              dst.lastSent = null;
+              addLogEntry(pkt, 'FINAL ACK → CLOSED');
+            }
+            break;
+
+          case 'TIME_WAIT':
+            addLogEntry(pkt, 'ABSORBED IN TIME_WAIT');
+            break;
+
+          case 'CLOSE_WAIT':
+            addLogEntry(pkt, pkt.dup ? 'DUP IN CLOSE_WAIT' : 'STALLED IN CLOSE_WAIT');
+            break;
+        }
+        // Check if src still stuck when dst closed
+        if (src.state === 'ESTABLISHED' && dst.state === 'CLOSED') {
+          toast('Socket divergence detected: A/B disagree on liveness!');
+        }
+      }
+
+      // Fault Actions
+      function selectPacket(pkt) {
+        state.selectedPktId = pkt ? pkt.id : null;
+        const dock = el('faultDock');
+        if (!pkt) {
+          dock.classList.remove('open');
+          return;
+        }
+        dock.classList.add('open');
+        el('faultTitle').textContent = `Packet #${pkt.id}: ${pkt.from} → ${pkt.to} [${flagsLabel(pkt.flags)}]`;
+        el('faultSub').textContent = `SEQ=${pkt.seq}  ACK=${pkt.ack}  LEN=${pkt.len}  CRC=0x${pkt.checksum.toString(16).toUpperCase().padStart(4, '0')}  POS=${Math.round(pkt.progress * 100)}%`;
+        renderHeaderInspector(pkt);
+      }
+
+      function getSelectedPacket() {
+        return state.packets.find((p) => p.id === state.selectedPktId) || null;
+      }
+
+      function spawnGhost(x, y, label, color) {
+        state.ghosts.push({ x, y, label, color, life: 2.0, maxLife: 2.0 });
+      }
+
+      function packetCoords(pkt) {
+        const startX = pkt.from === 'A' ? 210 : 770;
+        const endX = pkt.from === 'A' ? 770 : 210;
+        const x = startX + (endX - startX) * pkt.progress;
+        const y = pkt.lane === 0 ? 98 : pkt.lane === 1 ? 158 : 218;
+        return { x, y };
+      }
+
+      el('btnFaultDrop').addEventListener('click', () => {
+        const pkt = getSelectedPacket();
+        if (!pkt) return;
+        const { x, y } = packetCoords(pkt);
+        pkt.dropped = true;
+        state.faultCounts.drop += 1;
+        state.packets = state.packets.filter((p) => p.id !== pkt.id);
+        spawnGhost(x, y, `✕ DROPPED #${pkt.id}`, '#f43f5e');
+        addLogEntry(pkt, 'USER DROPPED', `${pkt.from} ✕ ${pkt.to}`);
+        toast(`Dropped #${pkt.id} (${flagsLabel(pkt.flags)}). Watch sockets diverge or RTO fire.`);
+        selectPacket(null);
+        updateUI();
+      });
+
+      el('btnFaultDup').addEventListener('click', () => {
+        const pkt = getSelectedPacket();
+        if (!pkt) return;
+        state.faultCounts.dup += 1;
+        const clone = emitPacket(pkt.from, {
+          flags: { ...pkt.flags },
+          seq: pkt.seq,
+          ack: pkt.ack,
+          len: pkt.len,
+          dup: true,
+          skipSeqAdvance: true,
+          progress: Math.max(0, pkt.progress - 0.16),
+          duration: pkt.duration * 1.15,
+          lane: 1,
+          note: `DUP OF #${pkt.id}`
+        });
+        toast(`Duplicated #${pkt.id} → spawned ghost #${clone.id}`);
+        renderHeaderInspector(clone);
+        updateUI();
+      });
+
+      el('btnFaultCorrupt').addEventListener('click', () => {
+        const pkt = getSelectedPacket();
+        if (!pkt) return;
+        pkt.corrupt = true;
+        pkt.seq = (pkt.seq + 1337) & 0xFFFFFFFF;
+        pkt.checksum = 0xDEAD;
+        pkt.lane = 1;
+        state.faultCounts.corrupt += 1;
+        addLogEntry(pkt, 'CORRUPTED CRC/SEQ', `${pkt.from} ⚡ ${pkt.to}`);
+        toast(`Corrupted #${pkt.id}: SEQ mutated & CRC set to 0xDEAD`);
+        selectPacket(pkt);
+        updateUI();
+      });
+
+      el('btnFaultRst').addEventListener('click', () => {
+        const pkt = getSelectedPacket();
+        if (!pkt) return;
+        const target = pkt.from;
+        const attacker = pkt.to;
+        const rst = emitPacket(attacker, {
+          flags: { rst: true },
+          seq: pkt.ack || state.sockets[attacker].snd_nxt,
+          ack: 0,
+          forged: true,
+          skipSeqAdvance: true,
+          lane: 1,
+          duration: 3.1,
+          note: `FORGED RST→${target}`
+        });
+        toast(`Forged RST #${rst.id} spliced back toward Socket ${target}`);
+        selectPacket(rst);
+        updateUI();
+      });
+
+      el('btnFaultDeliver').addEventListener('click', () => {
+        const pkt = getSelectedPacket();
+        if (!pkt) return;
+        state.packets = state.packets.filter((p) => p.id !== pkt.id);
+        deliverPacket(pkt);
+        selectPacket(null);
+        updateUI();
+      });
+
+      el('btnFaultClose').addEventListener('click', () => selectPacket(null));
+
+      // Socket manual action helper
+      function socketAction(side, action) {
+        const s = state.sockets[side];
+        const peer = state.sockets[side === 'A' ? 'B' : 'A'];
+
+        if (action === 'LISTEN') {
+          setSocketState(s, 'LISTEN');
+          toast(`Socket ${side} moved to LISTEN`);
+        } else if (action === 'SYN') {
+          setSocketState(s, 'SYN_SENT');
+          emitPacket(side, { flags: { syn: true }, seq: s.snd_nxt, ack: 0, note: 'ACTIVE SYN' });
+        } else if (action === 'DATA') {
+          if (s.state !== 'ESTABLISHED' && s.state !== 'CLOSE_WAIT') {
+            toast(`Socket ${side} cannot send data from ${s.state}`);
+            return;
+          }
+          emitPacket(side, {
+            flags: { psh: true, ack: true },
+            seq: s.snd_nxt,
+            ack: s.rcv_nxt || peer.rcv_nxt,
+            len: 512,
+            note: 'PSH 512B'
+          });
+        } else if (action === 'FIN') {
+          if (s.state === 'ESTABLISHED' || s.state === 'SYN_RCVD') {
+            setSocketState(s, 'FIN_WAIT_1');
+            emitPacket(side, {
+              flags: { fin: true, ack: true },
+              seq: s.snd_nxt,
+              ack: s.rcv_nxt,
+              note: 'ACTIVE FIN'
+            });
+          } else if (s.state === 'CLOSE_WAIT') {
+            setSocketState(s, 'LAST_ACK');
+            emitPacket(side, {
+              flags: { fin: true, ack: true },
+              seq: s.snd_nxt,
+              ack: s.rcv_nxt,
+              note: 'CLOSE_WAIT FIN'
+            });
+          } else {
+            toast(`Socket ${side} cannot FIN from ${s.state}`);
+            return;
+          }
+        } else if (action === 'RST') {
+          emitPacket(side, {
+            flags: { rst: true },
+            seq: s.snd_nxt,
+            ack: 0,
+            skipSeqAdvance: true,
+            lane: 1,
+            note: 'MANUAL RST'
+          });
+          setSocketState(s, 'CLOSED');
+        } else if (action === 'RETX') {
+          if (s.lastSent) {
+            emitPacket(side, {
+              flags: { ...s.lastSent.flags },
+              seq: s.lastSent.seq,
+              ack: s.lastSent.ack,
+              len: s.lastSent.len,
+              retransmit: true,
+              skipSeqAdvance: true,
+              note: 'MANUAL RETX'
+            });
+          } else {
+            emitPacket(side, {
+              flags: { syn: s.state === 'SYN_SENT', ack: s.state !== 'SYN_SENT' },
+              seq: s.snd_una,
+              ack: s.rcv_nxt,
+              retransmit: true,
+              skipSeqAdvance: true,
+              note: 'PROBE RETX'
+            });
+          }
+        } else if (action === 'DUP_OLD') {
+          emitPacket(side, {
+            flags: { psh: true, ack: true },
+            seq: Math.max(0, s.snd_una - 1024),
+            ack: s.rcv_nxt,
+            len: 128,
+            dup: true,
+            skipSeqAdvance: true,
+            lane: 1,
+            note: 'STALE DUP SEG'
+          });
+        }
+        updateUI();
+      }
+
+      // Bind socket buttons
+      el('btnAOpen').addEventListener('click', () => socketAction('A', 'SYN'));
+      el('btnAData').addEventListener('click', () => socketAction('A', 'DATA'));
+      el('btnAClose').addEventListener('click', () => socketAction('A', 'FIN'));
+      el('btnARst').addEventListener('click', () => socketAction('A', 'RST'));
+      el('btnARetx').addEventListener('click', () => socketAction('A', 'RETX'));
+
+      el('btnBListen').addEventListener('click', () => socketAction('B', 'LISTEN'));
+      el('btnBOpen').addEventListener('click', () => socketAction('B', 'SYN'));
+      el('btnBData').addEventListener('click', () => socketAction('B', 'DATA'));
+      el('btnBClose').addEventListener('click', () => socketAction('B', 'FIN'));
+      el('btnBRst').addEventListener('click', () => socketAction('B', 'RST'));
+
+      el('btnBLeak').addEventListener('click', () => {
+        state.leakModeB = !state.leakModeB;
+        const btn = el('btnBLeak');
+        btn.setAttribute('aria-pressed', String(state.leakModeB));
+        btn.textContent = `Leak Mode: ${state.leakModeB ? 'ON' : 'OFF'}`;
+        btn.classList.toggle('orange', state.leakModeB);
+        toast(`Socket B Leak Mode ${state.leakModeB ? 'ENABLED' : 'DISABLED'}`);
+      });
+
+      // Scenario loader
+      function loadScenario(key, silent = false) {
+        const sc = SCENARIOS[key];
+        if (!sc) return;
+        state.scenario = key;
+        state.simTime = 0;
+        state.packets = [];
+        state.ghosts = [];
+        state.pendingQueue = [];
+        state.logs = [];
+        state.selectedPktId = null;
+        state.selectedLogId = null;
+        state.faultCounts = { drop: 0, dup: 0, corrupt: 0 };
+        state.lastTransition = { A: null, B: null };
+
+        state.sockets.A = makeSocket('A', 54120, 1000, 64240);
+        state.sockets.B = makeSocket('B', 443, 5000, 65535);
+        state.sockets.A.state = sc.initA;
+        state.sockets.B.state = sc.initB;
+
+        if (sc.initA === 'ESTABLISHED' && sc.initB === 'ESTABLISHED') {
+          state.sockets.A.snd_nxt = 1001;
+          state.sockets.A.snd_una = 1001;
+          state.sockets.A.rcv_nxt = 5001;
+          state.sockets.A.irs = 5000;
+          state.sockets.B.snd_nxt = 5001;
+          state.sockets.B.snd_una = 5001;
+          state.sockets.B.rcv_nxt = 1001;
+          state.sockets.B.irs = 1000;
+        }
+
+        state.leakModeB = Boolean(sc.leakB);
+        const leakBtn = el('btnBLeak');
+        leakBtn.setAttribute('aria-pressed', String(state.leakModeB));
+        leakBtn.textContent = `Leak Mode: ${state.leakModeB ? 'ON' : 'OFF'}`;
+        leakBtn.classList.toggle('orange', state.leakModeB);
+
+        document.querySelectorAll('.scenario-btn').forEach((b) => {
+          b.classList.toggle('active', b.dataset.scenario === key);
+        });
+        el('scenarioDesc').innerHTML = sc.desc;
+        el('faultDock').classList.remove('open');
+
+        // Queue initial events
+        sc.steps.forEach((step) => {
+          state.pendingQueue.push({
+            in: step.delay,
+            run: () => socketAction(step.side, step.action)
+          });
+        });
+
+        renderLog();
+        updateUI();
+        if (!silent) toast(`Loaded scenario: ${sc.title}`);
+      }
+
+      document.querySelectorAll('.scenario-btn').forEach((btn) => {
+        btn.addEventListener('click', () => loadScenario(btn.dataset.scenario));
+      });
+
+      // Transport controls
+      el('btnPlayPause').addEventListener('click', () => {
+        state.running = !state.running;
+        const b = el('btnPlayPause');
+        b.setAttribute('aria-pressed', String(state.running));
+        b.innerHTML = state.running ? '&#x23F8; Pause' : '&#x25B6; Play';
+        b.classList.toggle('cyan', state.running);
+      });
+
+      el('btnStep').addEventListener('click', () => {
+        // Advance simulation by 0.65s cleanly (even if paused)
+        tickSimulation(0.65, true);
+      });
+
+      el('btnDeliverNext').addEventListener('click', () => {
+        if (!state.packets.length) {
+          toast('No packets currently in flight.');
+          return;
+        }
+        const sorted = [...state.packets].sort((a, b) => b.progress - a.progress);
+        const pkt = sorted[0];
+        state.packets = state.packets.filter((p) => p.id !== pkt.id);
+        if (state.selectedPktId === pkt.id) selectPacket(null);
+        deliverPacket(pkt);
+        updateUI();
+      });
+
+      el('btnEmitScenarioNext').addEventListener('click', () => {
+        if (state.pendingQueue.length) {
+          const item = state.pendingQueue.shift();
+          item.run();
+          return;
+        }
+        const a = state.sockets.A.state;
+        const b = state.sockets.B.state;
+        if (a === 'CLOSED' && b === 'LISTEN') socketAction('A', 'SYN');
+        else if (a === 'CLOSED' && b === 'CLOSED') { socketAction('A', 'SYN'); socketAction('B', 'SYN'); }
+        else if (a === 'ESTABLISHED' && b === 'ESTABLISHED') socketAction('A', 'DATA');
+        else if (a === 'FIN_WAIT_2' && b === 'CLOSE_WAIT') socketAction('B', 'FIN');
+        else if (a === 'TIME_WAIT') socketAction('B', 'DUP_OLD');
+        else toast(`Both sockets in ${a} / ${b} — use manual controls or Reset Wire.`);
+      });
+
+      el('btnResetAll').addEventListener('click', () => loadScenario(state.scenario));
+
+      el('btnToggleRto').addEventListener('click', () => {
+        state.autoRto = !state.autoRto;
+        const b = el('btnToggleRto');
+        b.setAttribute('aria-pressed', String(state.autoRto));
+        b.textContent = `Auto-RTO: ${state.autoRto ? 'ON' : 'OFF'}`;
+        b.classList.toggle('active', state.autoRto);
+      });
+
+      document.querySelectorAll('.speed-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.speed = parseFloat(btn.dataset.speed);
+          document.querySelectorAll('.speed-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        });
+      });
+
+      document.querySelectorAll('.log-controls button[data-filter]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.logFilter = btn.dataset.filter;
+          document.querySelectorAll('.log-controls button[data-filter]').forEach((b) => b.classList.toggle('active', b === btn));
+          renderLog();
+        });
+      });
+
+      el('btnClearLog').addEventListener('click', () => {
+        state.logs = [];
+        renderLog();
+      });
+
+      // Compute Sync / Divergence status
+      function computeSyncStatus() {
+        const a = state.sockets.A.state;
+        const b = state.sockets.B.state;
+        const inFlight = state.packets.length > 0;
+
+        if (a === 'FIN_WAIT_2' && b === 'CLOSE_WAIT') {
+          return { label: 'HALF-CLOSE LEAK', cls: 'warn' };
+        }
+        if (a === 'ESTABLISHED' && b === 'ESTABLISHED') {
+          return { label: 'SYNCED • ESTAB', cls: 'synced' };
+        }
+        if (a === 'CLOSED' && b === 'CLOSED') {
+          return { label: 'CLOSED • IDLE', cls: 'synced' };
+        }
+        if ((a === 'ESTABLISHED' && b !== 'ESTABLISHED') || (b === 'ESTABLISHED' && a !== 'ESTABLISHED')) {
+          return { label: 'DIVERGED • ASYNC', cls: 'diverged' };
+        }
+        if (a === 'TIME_WAIT' || b === 'TIME_WAIT') {
+          return { label: '2MSL DRAINING', cls: 'warn' };
+        }
+        if (state.faultCounts.drop > 0 && !inFlight && (a === 'SYN_SENT' || b === 'SYN_SENT' || a === 'SYN_RCVD' || b === 'SYN_RCVD' || a === 'FIN_WAIT_1' || b === 'FIN_WAIT_1')) {
+          return { label: 'DIVERGED • STALLED', cls: 'diverged' };
+        }
+        return { label: inFlight ? 'NEGOTIATING' : 'READY', cls: 'synced' };
+      }
+
+      // Render Dual RFC 9293 FSM SVGs
+      function buildFsmSvg(svgId, sockId) {
+        const svg = el(svgId);
+        svg.innerHTML = '';
+
+        const defs = document.createElementNS(SVG_NS, 'defs');
+        const marker = document.createElementNS(SVG_NS, 'marker');
+        marker.setAttribute('id', `fsmArr_${sockId}`);
+        marker.setAttribute('viewBox', '0 0 8 8');
+        marker.setAttribute('refX', '7');
+        marker.setAttribute('refY', '4');
+        marker.setAttribute('markerWidth', '5');
+        marker.setAttribute('markerHeight', '5');
+        marker.setAttribute('orient', 'auto');
+        const mp = document.createElementNS(SVG_NS, 'path');
+        mp.setAttribute('d', 'M0,1 L8,4 L0,7 z');
+        mp.setAttribute('fill', '#334155');
+        marker.appendChild(mp);
+        defs.appendChild(marker);
+        svg.appendChild(defs);
+
+        const edgeLayer = document.createElementNS(SVG_NS, 'g');
+        edgeLayer.setAttribute('id', `fsmEdges_${sockId}`);
+        const nodeLayer = document.createElementNS(SVG_NS, 'g');
+        nodeLayer.setAttribute('id', `fsmNodes_${sockId}`);
+
+        const nodeMap = {};
+        FSM_NODES.forEach((n) => { nodeMap[n.id] = n; });
+
+        FSM_EDGES.forEach(([from, to]) => {
+          const a = nodeMap[from];
+          const b = nodeMap[to];
+          const line = document.createElementNS(SVG_NS, 'line');
+          line.setAttribute('x1', a.x);
+          line.setAttribute('y1', a.y);
+          line.setAttribute('x2', b.x);
+          line.setAttribute('y2', b.y);
+          line.setAttribute('stroke', '#1f2c3f');
+          line.setAttribute('stroke-width', '1.4');
+          line.setAttribute('marker-end', `url(#fsmArr_${sockId})`);
+          line.dataset.edge = `${from}->${to}`;
+          edgeLayer.appendChild(line);
+        });
+
+        FSM_NODES.forEach((n) => {
+          const g = document.createElementNS(SVG_NS, 'g');
+          g.setAttribute('class', 'fsm-node');
+          g.dataset.state = n.id;
+
+          const rect = document.createElementNS(SVG_NS, 'rect');
+          rect.setAttribute('x', n.x - n.w / 2);
+          rect.setAttribute('y', n.y - 13);
+          rect.setAttribute('width', n.w);
+          rect.setAttribute('height', 26);
+          rect.setAttribute('rx', 6);
+          rect.setAttribute('fill', '#0d131c');
+          rect.setAttribute('stroke', '#253247');
+          rect.setAttribute('stroke-width', '1.2');
+
+          const txt = document.createElementNS(SVG_NS, 'text');
+          txt.setAttribute('x', n.x);
+          txt.setAttribute('y', n.y + 3.5);
+          txt.setAttribute('text-anchor', 'middle');
+          txt.setAttribute('fill', '#8ea0b8');
+          txt.setAttribute('font-family', 'JetBrains Mono, monospace');
+          txt.setAttribute('font-size', '9.5');
+          txt.setAttribute('font-weight', '700');
+          txt.textContent = n.id;
+
+          g.appendChild(rect);
+          g.appendChild(txt);
+          g.addEventListener('click', () => {
+            state.inspectedState = n.id;
+            el('inspStateName').textContent = n.id;
+            el('inspStateDesc').textContent = STATE_DOCS[n.id];
+          });
+          nodeLayer.appendChild(g);
+        });
+
+        svg.appendChild(edgeLayer);
+        svg.appendChild(nodeLayer);
+      }
+
+      function updateFsmHighlight(sockId) {
+        const sock = state.sockets[sockId];
+        const accent = sockId === 'A' ? '#f59e0b' : '#22d3ee';
+        const fillHot = sockId === 'A' ? 'rgba(245,158,11,0.22)' : 'rgba(34,211,238,0.22)';
+        const textHot = sockId === 'A' ? '#fef3c7' : '#cffafe';
+        const last = state.lastTransition[sockId];
+
+        const svg = el(`fsmSvg${sockId}`);
+        svg.querySelectorAll('.fsm-node').forEach((g) => {
+          const isCur = g.dataset.state === sock.state;
+          const isLeak = sock.halfCloseLeak && g.dataset.state === 'CLOSE_WAIT';
+          const rect = g.querySelector('rect');
+          const txt = g.querySelector('text');
+          if (isLeak) {
+            rect.setAttribute('fill', 'rgba(251,146,60,0.25)');
+            rect.setAttribute('stroke', '#fb923c');
+            rect.setAttribute('stroke-width', '2.2');
+            txt.setAttribute('fill', '#ffedd5');
+          } else if (isCur) {
+            rect.setAttribute('fill', fillHot);
+            rect.setAttribute('stroke', accent);
+            rect.setAttribute('stroke-width', '2.2');
+            txt.setAttribute('fill', textHot);
+          } else {
+            rect.setAttribute('fill', '#0d131c');
+            rect.setAttribute('stroke', '#253247');
+            rect.setAttribute('stroke-width', '1.2');
+            txt.setAttribute('fill', '#8ea0b8');
+          }
+        });
+
+        svg.querySelectorAll('line[data-edge]').forEach((ln) => {
+          const hit = last && ln.dataset.edge === `${last.from}->${last.to}`;
+          ln.setAttribute('stroke', hit ? accent : '#1f2c3f');
+          ln.setAttribute('stroke-width', hit ? '2.5' : '1.4');
+        });
+        el(`fsmLabel${sockId}`).textContent = sock.state;
+      }
+
+      // Render active wire packets & ghosts
+      function renderWire() {
+        packetLayer.innerHTML = '';
+        ghostLayer.innerHTML = '';
+
+        state.ghosts.forEach((g) => {
+          const alpha = Math.max(0, g.life / g.maxLife);
+          const group = document.createElementNS(SVG_NS, 'g');
+          group.setAttribute('opacity', alpha.toFixed(2));
+          const rect = document.createElementNS(SVG_NS, 'rect');
+          rect.setAttribute('x', g.x - 58);
+          rect.setAttribute('y', g.y - 16);
+          rect.setAttribute('width', 116);
+          rect.setAttribute('height', 32);
+          rect.setAttribute('rx', 6);
+          rect.setAttribute('fill', 'rgba(244,63,94,0.14)');
+          rect.setAttribute('stroke', g.color);
+          rect.setAttribute('stroke-dasharray', '4 3');
+          rect.setAttribute('stroke-width', '1.4');
+          const txt = document.createElementNS(SVG_NS, 'text');
+          txt.setAttribute('x', g.x);
+          txt.setAttribute('y', g.y + 4);
+          txt.setAttribute('text-anchor', 'middle');
+          txt.setAttribute('fill', '#fecdd3');
+          txt.setAttribute('font-family', 'JetBrains Mono, monospace');
+          txt.setAttribute('font-size', '9.5');
+          txt.setAttribute('font-weight', '700');
+          txt.textContent = g.label;
+          group.appendChild(rect);
+          group.appendChild(txt);
+          ghostLayer.appendChild(group);
+        });
+
+        state.packets.forEach((pkt) => {
+          const { x, y } = packetCoords(pkt);
+          const c = packetColor(pkt);
+          const g = document.createElementNS(SVG_NS, 'g');
+          g.setAttribute('class', `packet-node${state.selectedPktId === pkt.id ? ' selected' : ''}`);
+          g.setAttribute('transform', `translate(${x.toFixed(1)}, ${y.toFixed(1)})`);
+          g.setAttribute('role', 'button');
+          g.setAttribute('tabindex', '0');
+          g.setAttribute('aria-label', `Packet ${pkt.id} ${flagsLabel(pkt.flags)} from ${pkt.from} to ${pkt.to}`);
+
+          const rect = document.createElementNS(SVG_NS, 'rect');
+          rect.setAttribute('class', 'pkt-body');
+          rect.setAttribute('x', -58);
+          rect.setAttribute('y', -21);
+          rect.setAttribute('width', 116);
+          rect.setAttribute('height', 42);
+          rect.setAttribute('rx', 7);
+          rect.setAttribute('fill', c.fill);
+          rect.setAttribute('stroke', c.stroke);
+          rect.setAttribute('stroke-width', pkt.corrupt ? '2' : '1.5');
+          if (pkt.corrupt) rect.setAttribute('stroke-dasharray', '5 2');
+
+          const dirArrow = pkt.from === 'A' ? '▶' : '◀';
+          const title = document.createElementNS(SVG_NS, 'text');
+          title.setAttribute('x', 0);
+          title.setAttribute('y', -4);
+          title.setAttribute('text-anchor', 'middle');
+          title.setAttribute('fill', c.text);
+          title.setAttribute('font-family', 'JetBrains Mono, monospace');
+          title.setAttribute('font-size', '10.5');
+          title.setAttribute('font-weight', '700');
+          title.textContent = `${pkt.corrupt ? '⚡ ' : pkt.dup ? 'DUP ' : ''}${flagsLabel(pkt.flags)} ${dirArrow}`;
+
+          const sub = document.createElementNS(SVG_NS, 'text');
+          sub.setAttribute('x', 0);
+          sub.setAttribute('y', 11);
+          sub.setAttribute('text-anchor', 'middle');
+          sub.setAttribute('fill', '#cbd5e1');
+          sub.setAttribute('font-family', 'JetBrains Mono, monospace');
+          sub.setAttribute('font-size', '8.8');
+          sub.textContent = `#${pkt.id} S:${pkt.seq}${pkt.len ? ` +${pkt.len}B` : ''}`;
+
+          g.appendChild(rect);
+          g.appendChild(title);
+          g.appendChild(sub);
+
+          const openFault = (ev) => {
+            ev.stopPropagation();
+            selectPacket(pkt);
+          };
+          g.addEventListener('click', openFault);
+          g.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter' || ev.key === ' ') {
+              ev.preventDefault();
+              openFault(ev);
+            }
+          });
+
+          packetLayer.appendChild(g);
+        });
+
+        // Update selected packet live progress readout
+        const sel = getSelectedPacket();
+        if (sel) {
+          el('faultSub').textContent = `SEQ=${sel.seq}  ACK=${sel.ack}  LEN=${sel.len}  CRC=0x${sel.checksum.toString(16).toUpperCase().padStart(4, '0')}  POS=${Math.round(sel.progress * 100)}%`;
+        }
+      }
+
+      // Render 20-byte TCP Header Inspector
+      function renderHeaderInspector(pkt) {
+        if (!pkt) return;
+        el('hdrPktId').textContent = `Packet #${pkt.id} (${pkt.from}→${pkt.to})`;
+        el('hdrSrc').textContent = String(pkt.srcPort);
+        el('hdrDst').textContent = String(pkt.dstPort);
+        el('hdrSeq').textContent = `${pkt.seq} (0x${(pkt.seq >>> 0).toString(16).toUpperCase().padStart(8, '0')})`;
+        el('hdrAck').textContent = `${pkt.ack} (0x${(pkt.ack >>> 0).toString(16).toUpperCase().padStart(8, '0')})`;
+        el('hdrWin').textContent = `${pkt.window}`;
+        el('hdrCrc').textContent = `0x${pkt.checksum.toString(16).toUpperCase().padStart(4, '0')}${pkt.corrupt ? ' (BAD)' : ' (OK)'}`;
+
+        el('hdrSeqCell').classList.toggle('corrupt', Boolean(pkt.corrupt));
+        el('hdrCrcCell').classList.toggle('corrupt', Boolean(pkt.corrupt));
+
+        const bits = [
+          { k: 'CWR', on: false, cls: '' },
+          { k: 'ECE', on: false, cls: '' },
+          { k: 'URG', on: false, cls: '' },
+          { k: 'ACK', on: Boolean(pkt.flags.ack), cls: '' },
+          { k: 'PSH', on: Boolean(pkt.flags.psh), cls: '' },
+          { k: 'RST', on: Boolean(pkt.flags.rst), cls: 'rst' },
+          { k: 'SYN', on: Boolean(pkt.flags.syn), cls: 'syn' },
+          { k: 'FIN', on: Boolean(pkt.flags.fin), cls: 'fin' }
+        ];
+        const flagRow = el('hdrFlags');
+        flagRow.innerHTML = bits.map((b) => `<div class="flag-bit${b.on ? ' on ' + b.cls : ''}">${b.k}</div>`).join('');
+
+        // Authentic 20-byte big-endian hex dump
+        const buf = new Uint8Array(20);
+        const dv = new DataView(buf.buffer);
+        dv.setUint16(0, pkt.srcPort, false);
+        dv.setUint16(2, pkt.dstPort, false);
+        dv.setUint32(4, pkt.seq >>> 0, false);
+        dv.setUint32(8, pkt.ack >>> 0, false);
+        const flagByte = (pkt.flags.fin ? 1 : 0) |
+          (pkt.flags.syn ? 2 : 0) |
+          (pkt.flags.rst ? 4 : 0) |
+          (pkt.flags.psh ? 8 : 0) |
+          (pkt.flags.ack ? 16 : 0);
+        buf[12] = 0x50; // data offset = 5 (20 bytes)
+        buf[13] = flagByte;
+        dv.setUint16(14, pkt.window & 0xFFFF, false);
+        dv.setUint16(16, pkt.checksum & 0xFFFF, false);
+        dv.setUint16(18, 0, false);
+
+        const hex = Array.from(buf).map((x) => x.toString(16).toUpperCase().padStart(2, '0'));
+        const groups = [];
+        for (let i = 0; i < 20; i += 4) groups.push(hex.slice(i, i + 4).join(' '));
+        el('hdrHex').textContent = groups.join('   ');
+      }
+
+      // Render Wire Capture Table
+      function renderLog() {
+        const filtered = state.logs.filter((row) => {
+          if (state.logFilter === 'faults') return row.isFault;
+          if (state.logFilter === 'rst') return row.isRst;
+          return true;
+        });
+
+        if (!filtered.length) {
+          logBody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:18px">No matching packets captured yet.</td></tr>';
+          return;
+        }
+
+        logBody.innerHTML = '';
+        filtered.forEach((row) => {
+          const tr = document.createElement('tr');
+          tr.className = `log-row${state.selectedLogId === row.id ? ' selected' : ''}`;
+          let tagCls = 'tag-ack';
+          if (row.label.includes('RST')) tagCls = 'tag-rst';
+          else if (row.label.includes('SYN')) tagCls = 'tag-syn';
+          else if (row.label.includes('FIN')) tagCls = 'tag-fin';
+          else if (row.status.includes('DUP')) tagCls = 'tag-dup';
+          else if (row.status.includes('DROP')) tagCls = 'tag-drop';
+
+          tr.innerHTML = `
+            <td>${row.time}</td>
+            <td>${row.dir}</td>
+            <td><span class="tag ${tagCls}">${row.label}</span></td>
+            <td>${row.seqAck}</td>
+            <td>${row.status}</td>
+          `;
+          tr.addEventListener('click', () => {
+            state.selectedLogId = row.id;
+            renderHeaderInspector(row.snapshot);
+            renderLog();
+          });
+          logBody.appendChild(tr);
+        });
+      }
+
+      // Update all HUD & SVG endpoint text
+      function updateUI() {
+        const a = state.sockets.A;
+        const b = state.sockets.B;
+
+        el('metricStateA').textContent = a.state;
+        el('metricStateB').textContent = b.state;
+        el('cardStateA').textContent = a.state;
+        el('cardStateB').textContent = b.state;
+        el('svgStateA').textContent = a.state;
+        el('svgStateB').textContent = b.state;
+
+        el('regUnaA').textContent = a.snd_una;
+        el('regNxtA').textContent = a.snd_nxt;
+        el('regRcvA').textContent = a.rcv_nxt;
+        el('regWinA').textContent = a.window;
+        el('svgSeqA').textContent = `SND: ${a.snd_nxt}`;
+        el('svgAckA').textContent = `RCV: ${a.rcv_nxt}`;
+        el('svgMetaA').textContent = a.rtoTimer > 0 && state.autoRto ? `RTO: ${a.rtoTimer.toFixed(1)}s` : 'FD: OPEN';
+        el('svgFlagA').textContent = a.timeWaitTimer > 0 ? `2MSL ${a.timeWaitTimer.toFixed(1)}s` : (a.state === 'ESTABLISHED' ? 'DUPLEX' : a.state === 'FIN_WAIT_2' ? 'WAIT FIN' : 'ACTIVE');
+
+        el('regUnaB').textContent = b.snd_una;
+        el('regNxtB').textContent = b.snd_nxt;
+        el('regRcvB').textContent = b.rcv_nxt;
+        el('regWinB').textContent = b.window;
+        el('svgSeqB').textContent = `SND: ${b.snd_nxt}`;
+        el('svgAckB').textContent = `RCV: ${b.rcv_nxt}`;
+        el('svgMetaB').textContent = b.halfCloseLeak ? `LEAK: ${b.leakTicks.toFixed(0)}s` : (b.rtoTimer > 0 && state.autoRto ? `RTO: ${b.rtoTimer.toFixed(1)}s` : 'FD: OPEN');
+        el('svgFlagB').textContent = b.halfCloseLeak ? 'FD LEAK!' : (b.timeWaitTimer > 0 ? `2MSL ${b.timeWaitTimer.toFixed(1)}s` : (b.state === 'ESTABLISHED' ? 'DUPLEX' : 'PASSIVE'));
+
+        const sync = computeSyncStatus();
+        el('metricSync').textContent = sync.label;
+        el('metricSync').className = `metric-val ${sync.cls === 'diverged' ? 'crimson' : sync.cls === 'warn' ? 'orange' : 'emerald'}`;
+        el('syncBadge').textContent = sync.label;
+        el('syncBadge').className = `divergence-pill ${sync.cls}`;
+
+        el('metricFlight').textContent = `${state.packets.length} pkt${state.packets.length === 1 ? '' : 's'}`;
+        el('metricFaults').textContent = `${state.faultCounts.drop}D / ${state.faultCounts.dup}U / ${state.faultCounts.corrupt}C`;
+
+        if (a.timeWaitTimer > 0 || b.timeWaitTimer > 0) {
+          el('metricTimer').textContent = `2MSL ${Math.max(a.timeWaitTimer, b.timeWaitTimer).toFixed(1)}s`;
+          el('metricTimer').className = 'metric-val violet';
+        } else if (b.halfCloseLeak) {
+          el('metricTimer').textContent = `LEAK ${b.leakTicks.toFixed(1)}s`;
+          el('metricTimer').className = 'metric-val orange';
+        } else {
+          el('metricTimer').textContent = 'IDLE';
+          el('metricTimer').className = 'metric-val';
+        }
+
+        updateFsmHighlight('A');
+        updateFsmHighlight('B');
+        renderWire();
+      }
+
+      function tickSimulation(dt, force) {
+        if (!state.running && !force) return;
+        const stepDt = dt * (force ? 1 : state.speed);
+        state.simTime += stepDt;
+
+        // Pending scenario queue
+        for (let i = state.pendingQueue.length - 1; i >= 0; i--) {
+          state.pendingQueue[i].in -= stepDt;
+          if (state.pendingQueue[i].in <= 0) {
+            const job = state.pendingQueue.splice(i, 1)[0];
+            job.run();
+          }
+        }
+
+        // Advance packets in flight
+        const arrived = [];
+        state.packets.forEach((pkt) => {
+          pkt.progress += stepDt / pkt.duration;
+          if (pkt.progress >= 1) arrived.push(pkt);
+        });
+        if (arrived.length) {
+          state.packets = state.packets.filter((p) => p.progress < 1);
+          arrived.forEach((pkt) => {
+            if (state.selectedPktId === pkt.id) selectPacket(null);
+            deliverPacket(pkt);
+          });
+        }
+
+        // Fade dropped ghosts
+        state.ghosts.forEach((g) => { g.life -= stepDt; });
+        state.ghosts = state.ghosts.filter((g) => g.life > 0);
+
+        // Timers: TIME_WAIT 2MSL, Half-close leak counter, Auto-RTO
+        ['A', 'B'].forEach((id) => {
+          const s = state.sockets[id];
+          if (s.timeWaitTimer > 0) {
+            s.timeWaitTimer = Math.max(0, s.timeWaitTimer - stepDt);
+            if (s.timeWaitTimer === 0 && s.state === 'TIME_WAIT') {
+              setSocketState(s, 'CLOSED');
+              toast(`Socket ${id} completed 2MSL → CLOSED`);
+            }
+          }
+          if (s.halfCloseLeak) {
+            s.leakTicks += stepDt;
+          }
+          if (state.autoRto && s.rtoTimer > 0 && s.lastSent && state.packets.length === 0) {
+            s.rtoTimer -= stepDt;
+            if (s.rtoTimer <= 0) {
+              emitPacket(id, {
+                flags: { ...s.lastSent.flags },
+                seq: s.lastSent.seq,
+                ack: s.lastSent.ack,
+                len: s.lastSent.len,
+                retransmit: true,
+                skipSeqAdvance: true,
+                note: 'RTO RETX'
+              });
+              s.rtoTimer = 7.5;
+              toast(`RTO fired on Socket ${id}: retransmitting ${flagsLabel(s.lastSent.flags)}`);
+            }
+          }
+        });
+
+        updateUI();
+      }
+
+      // Click empty wire SVG background to close fault dock
+      wireSvg.addEventListener('click', () => selectPacket(null));
+
+      // Init dual FSM graphs & default scenario
+      buildFsmSvg('fsmSvgA', 'A');
+      buildFsmSvg('fsmSvgB', 'B');
+      loadScenario('handshake', true);
+
+      // Animation Loop
+      let lastTs = performance.now();
+      function frame(ts) {
+        const dt = Math.min(0.08, (ts - lastTs) / 1000);
+        lastTs = ts;
+        tickSimulation(dt, false);
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>
