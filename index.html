@@ -4,19 +4,20 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>TCP State Machine Wall — Interactive Handshake &amp; Fault Microscope</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230c0b0a'/%3E%3Crect x='4' y='4' width='56' height='56' rx='11' fill='none' stroke='%23c9a96e' stroke-width='2.5'/%3E%3Ccircle cx='32' cy='32' r='10' fill='%23e4c78d'/%3E%3C/svg%3E" />
   <meta name="description" content="Click any TCP packet mid-flight to drop, duplicate, or corrupt it and watch both sockets diverge across the RFC 9293 state machine wall. Step through SYN, simultaneous open, RST injection, TIME_WAIT, and half-close leaks.">
   <meta name="keywords" content="TCP state machine, TCP handshake visualizer, RFC 9293, simultaneous open, RST injection, TIME_WAIT, 2MSL, half-close leak, CLOSE_WAIT, FIN_WAIT_2, packet fault injector">
   <meta name="author" content="Neal Frazier Tech (@1nc0gn30)">
   <meta name="theme-color" content="#080b0f">
-  <link rel="canonical" href="https://1nc0gn30.github.io/tcp-handshake-microscope/">
+  <link rel="canonical" href="https://1nc0gn30.github.io/tcp-handshake-microscope/" />
 
   <!-- OpenGraph -->
   <meta property="og:title" content="TCP State Machine Wall — Interactive Handshake &amp; Fault Microscope">
   <meta property="og:description" content="Click any TCP packet mid-flight to drop, duplicate, or corrupt it and watch both sockets diverge across SYN, simultaneous open, RST injection, TIME_WAIT, and half-close leaks.">
-  <meta property="og:url" content="https://1nc0gn30.github.io/tcp-handshake-microscope/">
+  <meta property="og:url" content="https://1nc0gn30.github.io/tcp-handshake-microscope/" />
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="TCP State Machine Wall">
-  <meta property="og:image" content="https://1nc0gn30.github.io/tcp-handshake-microscope/og-preview.png">
+  <meta property="og:image" content="https://1nc0gn30.github.io/tcp-handshake-microscope/og-image.png" />
 
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image">
@@ -24,12 +25,14 @@
   <meta name="twitter:creator" content="@nealfraziertech">
   <meta name="twitter:title" content="TCP State Machine Wall — Interactive Handshake &amp; Fault Microscope">
   <meta name="twitter:description" content="Click any packet mid-flight to drop, duplicate, or corrupt it and watch both sockets diverge across RFC 9293 states.">
-  <meta name="twitter:image" content="https://1nc0gn30.github.io/tcp-handshake-microscope/og-preview.png">
+  <meta name="twitter:image" content="https://1nc0gn30.github.io/tcp-handshake-microscope/og-image.png" />
 
   <!-- Google Fonts: Syne, Space Grotesk, JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Syne:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Syne:wght@600;700;800&display=swap" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+  <noscript><link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" /></noscript>
 
   <!-- Schema.org JSON-LD @graph -->
   <script type="application/ld+json">

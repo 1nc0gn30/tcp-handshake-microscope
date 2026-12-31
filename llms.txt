@@ -1,0 +1,13 @@
+# TCP State Machine Wall (#018 — 100 Websites in 30 Days)
+
+> Step manually through SYN, simultaneous open, RST injection, TIME_WAIT, and half-close leaks
+
+- **Live URL**: https://1nc0gn30.github.io/tcp-handshake-microscope/
+- **Source Repository**: https://github.com/1nc0gn30/tcp-handshake-microscope
+- **Category**: Hacker & Protocol
+- **Architecture**: SVG Animated Wire Diagram + Pure JS
+- **How It Works**: Click any packet mid-flight to drop, duplicate, or corrupt it and watch both sockets diverge.
+- **Access**: 100% free, client-side, zero paywalls, zero logins.
+- **Full 3D Museum Showcase**: https://1nc0gn30.github.io/autopilot-100-museum/
+- **100-Site Live Roadmap**: https://www.nealfrazier.tech/autopilot-100/
+- **Creator**: Neal Frazier Tech (@1nc0gn30) · NullAI Platform (https://nullai.tech)
